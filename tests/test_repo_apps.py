@@ -24,5 +24,5 @@ def test_repo_root_manifest_is_valid():
 @pytest.mark.parametrize("name", ["terminal", "dashboard"])
 def test_app_paths_exist(name):
     app = find_application(load_manifest(REPO_ROOT), name)
-    assert app.resolved_script(REPO_ROOT).is_file()
+    assert (app.resolved_dir(REPO_ROOT) / app.run_argv[-1]).is_file()
     assert app.resolved_dir(REPO_ROOT).is_dir()

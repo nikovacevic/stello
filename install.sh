@@ -141,16 +141,12 @@ elif [ "$on_path" -eq 0 ]; then
 fi
 
 # --- runtime tools -----------------------------------------------------------------------
-# stello installs without git/uv, but needs them to *operate*: git to fetch projects, uv to
-# run Python apps. Flag anything missing so the first `stello install`/`run` isn't a surprise.
-missing=""
-have git || missing="git"
-have uv || missing="${missing:+$missing and }uv"
-if [ -n "$missing" ]; then
+# stello installs without git, but needs it to fetch projects. Flag it if it's missing, so the
+# first `stello install` isn't a surprise.
+if ! have git; then
 	info ""
-	warn "stello uses $missing at runtime, but it isn't on your PATH."
+	warn "stello uses git to fetch projects, but it isn't on your PATH."
 	info "  git: https://git-scm.com/downloads"
-	info "  uv:  https://docs.astral.sh/uv/getting-started/installation/"
 fi
 
 info ""

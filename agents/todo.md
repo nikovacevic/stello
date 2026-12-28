@@ -2,9 +2,6 @@
 
 Planned work, not yet started. Move items into the code (and delete them here) as they're done.
 
-- **CI matrix** — add a `.github/workflows/` GitHub Actions workflow running the test suite
-  across Python 3.11–3.14 (documented as intent in `AGENTS.md`, not yet implemented).
-
 - **Improve release and install paths** — the tag-driven release (`release.yml`), PyInstaller
   binaries for macOS/Linux x64, and `install.sh` are in place. Remaining, additive work:
   - **Windows x86_64 target** — add `windows-latest` to the `binaries` matrix in
@@ -24,10 +21,6 @@ Planned work, not yet started. Move items into the code (and delete them here) a
     artifacts (wheel, sdist, and binaries) for supply-chain integrity; optionally sign
     `SHA256SUMS` with cosign or minisign.
 
-- **TUI: clean up background processes on exit** — supervised launches (`core.launch_supervised`)
-  are children of the TUI, but on quit they should be gracefully terminated (and potentially
-  force-killed if they don't stop) rather than left dangling. See `apps/stello-terminal/main.py`.
-
 - **EXAMPLES.md — end-to-end use-case walkthroughs** — add a top-level `EXAMPLES.md` that
   steps through common workflows narratively, tying together `init`, ref-based development,
   tag versioning, `run`, and `update`. Anchor example: a financial-services team of three that
@@ -39,3 +32,20 @@ Planned work, not yet started. Move items into the code (and delete them here) a
   to different refs, it's possible that we will end up with messy git state. Investigate whether
   or not that is the case. If it is, make a command that cleans up all the hanging refs, leaving
   only the HEAD state.
+
+- **Disk usage per project** — show how much disk space each project uses, in the CLI, the
+  terminal panel (TUI), and the dashboard. Put the measurement in `stello.core` so all three
+  report the same numbers. Count the clone plus what running its apps adds inside it (`.venv`,
+  `node_modules`, build output). Tools and caches are shared
+  between projects, so show those as a separate total rather than charging
+  them to each project. To decide: the CLI shape (a new command, or part of `stello describe` /
+  `stello projects`).
+
+- **Rewrite the dashboard as a JavaScript app** — replace the Python/NiceGUI dashboard
+  (`apps/stello-dashboard`), ideally with a standalone Electron app. To decide:
+  - **How it talks to stello.** Today the dashboard imports `stello.core` directly, which a
+    JavaScript app can't do. It needs another interface, such as `--json` output from the CLI,
+    including a way to launch apps, stream their logs, and stop them.
+  - **How it ships.** It can now be an ordinary stello app, since stello runs Node apps. As a standalone download, it needs its own builds,
+    updates, and macOS signing (see "macOS notarization" above), and `product.md` would need
+    updating, since it says the control panels are ordinary stello apps.

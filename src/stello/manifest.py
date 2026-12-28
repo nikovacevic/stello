@@ -1,7 +1,7 @@
 """Loading and validating a project's ``stello.yaml``.
 
 The pydantic models in :mod:`stello.models` reject absolute paths and ``..`` segments in
-``dir``/``script`` without needing the filesystem. This module adds the filesystem-aware
+``dir``/``dependencies`` without needing the filesystem. This module adds the filesystem-aware
 check: after resolving (which follows symlinks), every path must still live inside the
 project repo — defense in depth against a manifest that tries to reach outside it.
 """
@@ -13,7 +13,7 @@ from pathlib import Path
 import yaml
 from pydantic import ValidationError
 
-from stello.errors import ManifestError
+from stello.errors import ManifestError, UnknownFieldError
 from stello.models import Application, Manifest
 
 MANIFEST_FILENAME = "stello.yaml"
@@ -44,11 +44,23 @@ def load_manifest(repo_root: Path) -> Manifest:
     try:
         manifest = Manifest.model_validate(raw)
     except ValidationError as exc:
+        unknown = sorted(
+            {str(e["loc"][-1]) for e in exc.errors() if e["type"] == "extra_forbidden"}
+        )
+        if unknown:
+            raise UnknownFieldError(
+                f"Invalid {path}:\n{exc}\n"
+                "Check the unknown field for a typo, or upgrade stello: this project may "
+                "need a newer version.",
+                unknown,
+            ) from exc
         raise ManifestError(f"Invalid {path}:\n{exc}") from exc
 
     for app in manifest.applications:
         _assert_within(repo_root, app.resolved_dir(repo_root), field="dir", app=app.name)
-        _assert_within(repo_root, app.resolved_script(repo_root), field="script", app=app.name)
+        if app.dependencies is not None:
+            target = (app.resolved_dir(repo_root) / app.dependencies).resolve()
+            _assert_within(repo_root, target, field="dependencies", app=app.name)
 
     return manifest
 

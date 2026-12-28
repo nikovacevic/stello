@@ -22,12 +22,35 @@ class ManifestError(StelloError):
     """A project's stello.yaml is missing, malformed, or invalid."""
 
 
+class UnknownFieldError(ManifestError):
+    """A stello.yaml uses fields this version of stello doesn't know.
+
+    Either a typo, or a project written for a newer stello. ``fields`` names them.
+    """
+
+    def __init__(self, message: str, fields: list[str]) -> None:
+        super().__init__(message)
+        self.fields = fields
+
+
 class GitError(StelloError):
     """A git command failed, or git is not installed."""
 
 
-class UvError(StelloError):
-    """A uv command failed, or uv is not installed."""
+class ProgramNotFoundError(StelloError):
+    """The program needed to start an application can't be found."""
+
+
+class ToolError(StelloError):
+    """A tool an application needs couldn't be downloaded or installed."""
+
+
+class DependencyError(StelloError):
+    """An application's files or declared dependencies are missing or unsupported."""
+
+
+class PrepareError(StelloError):
+    """Installing an application's packages, or building it, failed."""
 
 
 class ProjectExistsError(StelloError):

@@ -1,3 +1,4 @@
+import os
 import subprocess
 
 import pytest
@@ -11,6 +12,13 @@ def _git(cwd, *args):
         capture_output=True,
         text=True,
     )
+
+
+@pytest.fixture(autouse=True)
+def isolated_git_config(monkeypatch):
+    """Ignore the developer's own git config, which may, for example, sign every commit."""
+    monkeypatch.setenv("GIT_CONFIG_GLOBAL", os.devnull)
+    monkeypatch.setenv("GIT_CONFIG_SYSTEM", os.devnull)
 
 
 @pytest.fixture

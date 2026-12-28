@@ -1,9 +1,10 @@
 # Stello
 
-Publish, share, and run Python applications locally — no infrastructure to deploy.
+Publish, share, and run applications locally — no infrastructure to deploy.
 
-Stello wraps `git` and `uv` to let teams clone, update, and run each other's Python
-apps from a single command line, entirely on the local machine.
+Stello lets teams clone, update, and run each other's Python and Node apps from a single
+command line, entirely on the local machine. It installs whatever each app needs, so users
+don't have to.
 
 ## Status
 
@@ -32,9 +33,9 @@ Or build the latest straight from source (this route needs `git` and `uv`):
 uv tool install git+https://github.com/nikovacevic/stello.git
 ```
 
-> **Runtime tools:** stello installs without them, but **uses [`git`](https://git-scm.com/)
-> and [`uv`](https://docs.astral.sh/uv/) at runtime** — git to fetch projects, uv to run
-> Python apps. The install script flags either one if it's missing from your PATH.
+> **You also need [`git`](https://git-scm.com/),** which stello uses to fetch projects. Everything
+> else an app needs — Python, Node, packages, and other tools — stello installs the first time
+> you run it, kept separate from your own setup.
 
 Run `stello` for a list of commands:
 
@@ -43,7 +44,7 @@ stello
 
  Usage: stello [OPTIONS] COMMAND [ARGS]...
 
- Publish, share, and run Python applications locally — no infrastructure to deploy.
+ Publish, share, and run applications locally — no infrastructure to deploy.
 
 ╭─ Options ────────────────────────────────────────────────────────────────────────────────────────────╮
 │ --version          Show the version and exit.                                                        │
@@ -53,7 +54,7 @@ stello
 │ install   Clone a remote git repo and install it as a new project.                                   │
 │ remove    Remove an initialized project, deleting its local clone.                                   │
 │ update    Fetch a project (or all projects) and update its checkout.                                 │
-│ run       Run an application from a project via `uv`.                                                │
+│ run       Run an application, first setting up anything it needs.                                    │
 │ apps      List every application across all projects, as `<project>/<app>`.                          │
 │ projects  List initialized projects and the ref each is on.                                          │
 │ refs      List the branches and tags available for a project, marking the current one.               │
@@ -80,8 +81,9 @@ description: The team's shared models.   # optional
 applications:
   - name: model
     description: Forecasts revenue.       # optional
-    dir: ./apps/model            # uv project root
-    script: ./src/model/main.py  # entrypoint, relative to dir
+    dir: ./apps/model            # working directory
+    runtime: python@3.12         # language and version
+    run: python main.py          # start command
     args:
       - name: scenario
         description: Which scenario to run.  # optional
@@ -92,8 +94,15 @@ applications:
         default: false
   - name: webapp
     dir: ./apps/ui
-    script: ./main.py
+    runtime: node@22
+    build: npm run build         # optional
+    run: npm start --
+    tools: [pandoc@3]            # optional: other programs the app needs
 ```
+
+Python apps list their packages in a `pyproject.toml`, and Node apps in a `package.json` with a
+committed `package-lock.json`. To use a `requirements.txt`, or a script with inline metadata, add
+`dependencies: ./requirements.txt` (or the script's path).
 
 Descriptions are optional at every level and are surfaced by `stello describe`.
 

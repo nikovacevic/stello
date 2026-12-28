@@ -7,12 +7,12 @@ from typing import Annotated, Optional
 import typer
 
 from stello import __version__, core, run as run_ops
-from stello.errors import ArgumentError, StelloError
+from stello.errors import ArgumentError, ManifestError, StelloError, UnknownFieldError
 from stello.models import Application, Arg, Manifest
 
 app = typer.Typer(
     name="stello",
-    help="Publish, share, and run Python applications locally — no infrastructure to deploy.",
+    help="Publish, share, and run applications locally — no infrastructure to deploy.",
     no_args_is_help=True,
     add_completion=False,
 )
@@ -100,6 +100,11 @@ def update(
     typer.echo(f"Updated {project_name!r} ({core.current_ref(project_name)}).")
 
 
+def _report(message: str) -> None:
+    # stderr, so an app's own stdout stays clean to pipe.
+    typer.echo(message, err=True)
+
+
 @app.command()
 def run(
     application: Annotated[
@@ -111,22 +116,39 @@ def run(
         typer.Option("--set", metavar="NAME=VALUE", help="Override a declared argument. Repeatable."),
     ] = None,
 ) -> None:
-    """Run an application from a project via `uv`."""
+    """Run an application, first setting up anything it needs."""
     project, app_name = run_ops.parse_app_ref(application)
     overrides = run_ops.parse_overrides(set_)
-    exit_code = core.run_app(project, app_name, overrides)
+    exit_code = core.run_app(project, app_name, overrides, _report)
     raise typer.Exit(exit_code)
 
 
 @app.command()
 def apps() -> None:
     """List every application across all projects, as `<project>/<app>`."""
-    pairs = core.list_all_apps()
-    if not pairs:
+    listing = core.list_all_apps()
+    for project, error in listing.skipped:
+        _warn_skipped(project, error)
+    if not listing.apps and not listing.skipped:
         typer.echo("No applications found. Run `stello install <project_name> <remote_git_url>`.", err=True)
         return
-    for project, application in pairs:
+    for project, application in listing.apps:
         typer.echo(f"{project}/{application.name}")
+
+
+def _warn_skipped(project: str, error: ManifestError) -> None:
+    # stderr, so `stello apps` output stays safe to pipe.
+    if isinstance(error, UnknownFieldError):
+        fields = ", ".join(repr(field) for field in error.fields)
+        reason = f"its stello.yaml uses {fields}, which this version of stello doesn't know. Try upgrading stello"
+    else:
+        reason = "its stello.yaml is missing or invalid"
+    typer.secho(
+        f"Warning: skipped project {project!r}: {reason}. "
+        f"Run `stello describe {project}` for details.",
+        fg=typer.colors.YELLOW,
+        err=True,
+    )
 
 
 def _description(text: str | None) -> str:
@@ -156,8 +178,17 @@ def _echo_app(project: str, ref: str, application: Application) -> None:
     typer.echo(f"{application.name} — in {project} [{ref}]")
     typer.echo(_description(application.description))
     typer.echo("")
-    typer.echo(f"dir:    {application.dir}")
-    typer.echo(f"script: {application.script}")
+    fields = {
+        "dir": application.dir,
+        "runtime": application.runtime,
+        "dependencies": application.dependencies,
+        "tools": ", ".join(application.tools),
+        "build": application.build,
+        "run": application.run,
+    }
+    for label, value in fields.items():
+        if value:
+            typer.echo(f"{label + ':':<14}{value}")
     typer.echo("")
     typer.echo("Arguments:")
     if not application.args:

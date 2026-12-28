@@ -92,6 +92,14 @@ def current_ref(repo: Path) -> str:
     return _git("-C", str(repo), "rev-parse", "--short", "HEAD").stdout.strip()
 
 
+def head_commit(repo: Path) -> str:
+    """The full SHA of the commit ``repo`` is on."""
+    result = _git("-C", str(repo), "rev-parse", "HEAD")
+    if result.returncode != 0:
+        raise GitError(f"Could not read the current commit of {repo}.\n{result.stderr.strip()}")
+    return result.stdout.strip()
+
+
 def checkout_ref(repo: Path, ref: str) -> None:
     """Switch ``repo`` to ``ref``, discarding local drift.
 

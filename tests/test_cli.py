@@ -1,7 +1,7 @@
 import pytest
 from typer.testing import CliRunner
 
-from stello import cli, paths, uv
+from stello import cli, core, paths
 from stello.errors import (
     ApplicationNotFoundError,
     ArgumentError,
@@ -9,6 +9,7 @@ from stello.errors import (
     ProjectNotFoundError,
     StelloError,
 )
+from stello.launch import Launch
 
 runner = CliRunner()
 
@@ -16,7 +17,8 @@ APP_MANIFEST = """
 applications:
   - name: hello
     dir: ./app
-    script: ./main.py
+    runtime: python@3.12
+    run: python main.py
     args:
       - name: name
         default: world
@@ -32,7 +34,8 @@ applications:
   - name: hello
     description: Greets the world.
     dir: ./app
-    script: ./main.py
+    runtime: python@3.12
+    run: python main.py
     args:
       - name: name
         description: Who to greet.
@@ -82,28 +85,45 @@ def test_apps_lists_project_slash_app(make_origin):
     assert "model/hello" in result.output
 
 
-def test_run_invokes_uv_with_resolved_args(make_origin, monkeypatch):
+def test_apps_warns_about_skipped_projects(make_origin):
+    newer = APP_MANIFEST + "    surprise: 1\n"
+    runner.invoke(cli.app, ["install", "good", str(make_origin(manifest=APP_MANIFEST))])
+    runner.invoke(cli.app, ["install", "newer", str(make_origin(name="o2", manifest=newer))])
+    runner.invoke(cli.app, ["install", "broken", str(make_origin(name="o3", manifest="- nope\n"))])
+
+    result = runner.invoke(cli.app, ["apps"])
+    assert result.exit_code == 0, result.output
+    assert result.stdout == "good/hello\n"  # warnings must not pollute piped output
+    assert "skipped project 'newer'" in result.stderr
+    assert "'surprise'" in result.stderr and "upgrading stello" in result.stderr
+    assert "skipped project 'broken': its stello.yaml is missing or invalid" in result.stderr
+
+
+def test_apps_does_not_claim_nothing_is_installed_when_all_are_skipped(make_origin):
+    runner.invoke(cli.app, ["install", "broken", str(make_origin(manifest="- nope\n"))])
+    result = runner.invoke(cli.app, ["apps"])
+    assert "skipped project 'broken'" in result.stderr
+    assert "No applications found" not in result.stderr
+
+
+def test_run_prepares_and_starts_the_app(make_origin, monkeypatch):
     captured = {}
 
-    def fake_run(directory, script, args):
-        captured.update(directory=directory, script=script, args=args)
-        return 0
+    def fake_prepare(repo_root, app, args, report):
+        report("Setting up...")
+        captured.update(repo_root=repo_root, app=app.name, args=args)
+        return Launch(["fake"])
 
-    monkeypatch.setattr(uv, "run_app", fake_run)
+    monkeypatch.setattr(core.prepare, "prepare", fake_prepare)
+    monkeypatch.setattr(Launch, "replace_process", lambda self: 7)
     runner.invoke(cli.app, ["install", "model", str(make_origin(manifest=APP_MANIFEST))])
 
     result = runner.invoke(cli.app, ["run", "model/hello", "--set", "name=stello", "--set", "loud=true"])
-    assert result.exit_code == 0, (result.output, result.exception)
-    assert captured["script"] == "./main.py"
+    assert result.exit_code == 7, (result.output, result.exception)
+    assert captured["repo_root"].name == "model"
+    assert captured["app"] == "hello"
     assert captured["args"] == ["--name", "stello", "--loud"]
-    assert captured["directory"].name == "app"
-
-
-def test_run_propagates_exit_code(make_origin, monkeypatch):
-    monkeypatch.setattr(uv, "run_app", lambda directory, script, args: 7)
-    runner.invoke(cli.app, ["install", "model", str(make_origin(manifest=APP_MANIFEST))])
-    result = runner.invoke(cli.app, ["run", "model/hello"])
-    assert result.exit_code == 7
+    assert result.stdout == "" and "Setting up..." in result.stderr
 
 
 def test_run_requires_project_slash_app(make_origin):
@@ -217,8 +237,10 @@ def test_describe_app(make_origin):
     assert result.exit_code == 0, result.output
     assert "hello — in model [main]" in result.output
     assert "Greets the world." in result.output
-    assert "dir:    ./app" in result.output
-    assert "script: ./main.py" in result.output
+    assert "dir:          ./app\n" in result.output
+    assert "runtime:      python@3.12\n" in result.output
+    assert "run:          python main.py\n" in result.output
+    assert "tools:" not in result.output  # unset fields are left out
     assert "name (string, default: world) — Who to greet." in result.output
     assert "loud (bool, default: false) — (no description)" in result.output
 

@@ -1,13 +1,20 @@
+import os
+import subprocess
+import sys
+import time
+
 import pytest
 
-from stello import core, paths, uv
-from stello.errors import ApplicationNotFoundError
+from stello import core, paths
+from stello.errors import ApplicationNotFoundError, ArgumentError, UnknownFieldError
+from stello.launch import Launch
 
 MANIFEST = """
 applications:
   - name: hello
     dir: ./app
-    script: ./main.py
+    runtime: python@3.12
+    run: python main.py
     args:
       - name: name
         default: world
@@ -22,7 +29,8 @@ applications:
   - name: hello
     description: Greets the world.
     dir: ./app
-    script: ./main.py
+    runtime: python@3.12
+    run: python main.py
     args:
       - name: name
         description: Who to greet.
@@ -52,14 +60,25 @@ def test_remove_project(make_origin):
 def test_apps_for_and_find_app(make_origin):
     core.add_project("model", str(make_origin(manifest=MANIFEST)))
     assert [a.name for a in core.apps_for("model")] == ["hello"]
-    assert core.find_app("model", "hello").script == "./main.py"
+    assert core.find_app("model", "hello").run == "python main.py"
 
 
 def test_list_all_apps_spans_projects(make_origin):
     core.add_project("a", str(make_origin(manifest=MANIFEST)))
     core.add_project("b", str(make_origin(name="o2", manifest=MANIFEST)))
-    refs = {f"{project}/{app.name}" for project, app in core.list_all_apps()}
+    refs = {f"{project}/{app.name}" for project, app in core.list_all_apps().apps}
     assert refs == {"a/hello", "b/hello"}
+
+
+def test_list_all_apps_reports_skipped_projects(make_origin):
+    core.add_project("a", str(make_origin(manifest=MANIFEST)))
+    core.add_project("b", str(make_origin(name="o2", manifest=MANIFEST + "    surprise: 1\n")))
+    listing = core.list_all_apps()
+    assert [project for project, _ in listing.apps] == ["a"]
+    ((project, error),) = listing.skipped
+    assert project == "b"
+    assert isinstance(error, UnknownFieldError)
+    assert error.fields == ["surprise"]
 
 
 def test_find_app_unknown_raises(make_origin):
@@ -68,55 +87,159 @@ def test_find_app_unknown_raises(make_origin):
         core.find_app("model", "ghost")
 
 
-def test_command_for_builds_uv_invocation(make_origin):
+def test_run_app_tells_the_app_its_own_name(make_origin, monkeypatch):
     core.add_project("model", str(make_origin(manifest=MANIFEST)))
-    cmd = core.command_for("model", "hello", {"name": "niko", "loud": "true"})
-    assert cmd[:3] == ["uv", "run", "--directory"]
-    assert cmd[-3:] == ["--name", "niko", "--loud"]
-    assert cmd[4] == "./main.py"
+    monkeypatch.setattr(
+        core.prepare, "prepare", lambda *_: Launch(["fake"], env={"PATH": "/tools"})
+    )
+    started = []
+    monkeypatch.setattr(Launch, "replace_process", lambda self: started.append(self) or 0)
+    core.run_app("model", "hello", {}, print)
+    assert started[0].env == {"PATH": "/tools", "STELLO_APP": "model/hello"}
 
 
-def test_run_app_delegates_to_uv(make_origin, monkeypatch):
+def test_is_self(monkeypatch):
+    monkeypatch.setenv("STELLO_APP", "stello/terminal")
+    assert core.is_self("stello", "terminal")
+    assert not core.is_self("stello", "dashboard")
+
+
+def test_run_command_checks_overrides_before_launching(make_origin):
     core.add_project("model", str(make_origin(manifest=MANIFEST)))
-    captured = {}
-
-    def fake_run(directory, script, args):
-        captured.update(directory=directory, script=script, args=args)
-        return 0
-
-    monkeypatch.setattr(uv, "run_app", fake_run)
-    assert core.run_app("model", "hello", {}) == 0
-    assert captured["script"] == "./main.py"
-    assert captured["directory"].name == "app"
-    assert captured["args"] == ["--name", "world"]  # loud False → omitted
+    assert core.run_command("model", "hello", {"name": "a b", "loud": "true"}) == [
+        "run", "model/hello", "--set", "name=a b", "--set", "loud=true",
+    ]
+    with pytest.raises(ArgumentError):
+        core.run_command("model", "hello", {"nope": "1"})
 
 
-def test_launch_app_spawns_detached(monkeypatch):
-    calls = {}
+def test_launch_supervised_reports_setup_problems_in_the_log(make_origin):
+    """Preparing happens in the child, so its errors must reach the UI through the log."""
+    core.add_project("model", str(make_origin(manifest=MANIFEST)))  # has no ./app directory
+    proc = core.launch_supervised("model", "hello", {})
+    assert proc.wait(timeout=20) == 1
+    assert "./app doesn't exist" in "\n".join(proc.lines())
 
-    class FakeProc:
-        pid = 4321
 
-    # Mock command construction so launch_app doesn't touch git, keeping the
-    # Popen patch scoped to launch_app's single spawn.
-    monkeypatch.setattr(core, "command_for", lambda p, a, o: ["uv", "run", "--directory", "/x", "./m.py"])
+def _py(code: str) -> Launch:
+    return Launch([sys.executable, "-c", code])
 
-    def fake_popen(cmd, **kwargs):
-        calls.update(cmd=cmd, kwargs=kwargs)
-        return FakeProc()
 
-    monkeypatch.setattr(core.subprocess, "Popen", fake_popen)
-    proc = core.launch_app("model", "hello", {"name": "x"})
-    assert proc.pid == 4321
-    assert calls["cmd"][:2] == ["uv", "run"]
-    # detached on POSIX
-    assert calls["kwargs"].get("start_new_session") is True
+def _wait_until(condition, timeout=10):
+    deadline = time.monotonic() + timeout
+    while time.monotonic() < deadline:
+        if condition():
+            return True
+        time.sleep(0.05)
+    return False
+
+
+def _alive(pid: int) -> bool:
+    try:
+        os.kill(pid, 0)
+    except ProcessLookupError:
+        return False
+    return True
+
+
+# A wrapper that starts the "real" app as a child, prints its pid, and waits — the shape of
+# `uv run`, `npm start`, and `go run`. `{child}` is the code the child runs.
+WRAPPER = """
+import subprocess, sys
+child = subprocess.Popen([sys.executable, "-c", {child!r}], stdout=subprocess.PIPE, text=True)
+child.stdout.readline()
+print(child.pid)
+{then}
+"""
+SLEEP = "print('ready', flush=True); import time; time.sleep(60)"
+STUBBORN = "import signal; signal.signal(signal.SIGTERM, signal.SIG_IGN); " + SLEEP
+
+
+def _launch_wrapper(child=SLEEP, then="child.wait()"):
+    proc = core.LaunchedProcess("t", _py(WRAPPER.format(child=child, then=then)))
+    assert _wait_until(proc.lines)
+    return proc, int(proc.lines()[0])
+
+
+def test_stop_reaches_the_apps_children():
+    proc, child = _launch_wrapper()
+    proc.stop()
+    assert _wait_until(lambda: not _alive(child))
+    assert _wait_until(lambda: not proc.has_survivors())
+
+
+def test_stop_reaches_children_after_the_wrapper_exits():
+    proc, child = _launch_wrapper(then="")
+    assert _wait_until(lambda: not proc.is_running())
+    assert proc.has_survivors()
+    proc.stop()
+    assert _wait_until(lambda: not _alive(child))
+
+
+# Passes the stop signal on and waits, as `uv run` does.
+FORWARD = """
+import signal
+signal.signal(signal.SIGTERM, lambda *_: child.terminate())
+child.wait()
+"""
+
+
+@pytest.mark.parametrize("stop", [core.LaunchedProcess.stop, lambda proc: core.stop_all()])
+def test_stop_signals_the_app_once_when_the_wrapper_forwards(stop, tmp_path):
+    log = tmp_path / "signals"
+    child = f"""
+import signal, sys, time
+def bye(*_):
+    with open({str(log)!r}, "a") as f: f.write("x")
+    time.sleep(0.5)
+    sys.exit(0)
+signal.signal(signal.SIGTERM, bye)
+print("ready", flush=True)
+time.sleep(60)
+"""
+    proc, _ = _launch_wrapper(child=child, then=FORWARD)
+    time.sleep(0.2)  # let the wrapper install its handler
+    stop(proc)
+    assert _wait_until(lambda: not proc.has_survivors())
+    assert log.read_text() == "x"
+
+
+def test_stop_after_exit_is_harmless():
+    proc = core.LaunchedProcess("t", _py("pass"))
+    proc.wait(timeout=10)
+    proc.stop()
+    assert not proc.has_survivors()
+
+
+def test_stop_all_force_kills_what_ignores_the_request():
+    proc, child = _launch_wrapper(child=STUBBORN)
+    core.stop_all(grace=0.3)
+    assert _wait_until(lambda: not _alive(child))
+
+
+@pytest.mark.parametrize("ending", ["exit", "SIGHUP", "SIGTERM"])
+def test_apps_stop_when_the_front_end_ends(ending):
+    """A front end that quits, is told to stop, or loses its terminal must not leave its apps running."""
+    end = "" if ending == "exit" else f"os.kill(os.getpid(), signal.{ending}); time.sleep(30)"
+    front_end = f"""
+import os, signal, sys, time
+from stello import core
+from stello.launch import Launch
+core.stop_all_on_signals()
+proc = core.LaunchedProcess("t", Launch([sys.executable, "-c", {SLEEP!r}]))
+while not proc.lines(): time.sleep(0.05)
+print(proc.pid, flush=True)
+{end}
+"""
+    result = subprocess.run(
+        [sys.executable, "-c", front_end], capture_output=True, text=True, timeout=20
+    )
+    assert result.stdout, result.stderr
+    assert _wait_until(lambda: not _alive(int(result.stdout)))
 
 
 def test_launched_process_captures_output():
-    import sys
-
-    proc = core.LaunchedProcess("t", [sys.executable, "-c", "print('alpha'); print('beta')"])
+    proc = core.LaunchedProcess("t", _py("print('alpha'); print('beta')"))
     assert proc.wait(timeout=10) == 0
     assert proc.lines() == ["alpha", "beta"]
     assert proc.is_running() is False
@@ -129,12 +252,7 @@ def test_launched_process_streams_before_exit():
     PYTHONUNBUFFERED, so a line printed (without an explicit flush) before a long
     sleep would not appear until exit — the live-log bug this guards against.
     """
-    import sys
-    import time
-
-    proc = core.LaunchedProcess(
-        "t", [sys.executable, "-c", "print('early'); import time; time.sleep(30)"]
-    )
+    proc = core.LaunchedProcess("t", _py("print('early'); import time; time.sleep(30)"))
     try:
         deadline = time.monotonic() + 10
         while time.monotonic() < deadline and "early" not in proc.lines():
