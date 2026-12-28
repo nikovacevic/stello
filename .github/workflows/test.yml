@@ -6,13 +6,17 @@ permissions:
   contents: read
 
 jobs:
-  # Stello's own code, on every Python version it supports.
+  # Stello's own code, on every Python version it supports. macOS runners are scarce, so there
+  # only the oldest and newest.
   unit:
     strategy:
       fail-fast: false
       matrix:
-        os: [ubuntu-latest, macos-latest]
+        os: [ubuntu-latest]
         python: ["3.11", "3.12", "3.13", "3.14"]
+        include:
+          - {os: macos-latest, python: "3.11"}
+          - {os: macos-latest, python: "3.14"}
     runs-on: ${{ matrix.os }}
     timeout-minutes: 10
     env:

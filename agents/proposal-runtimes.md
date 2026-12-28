@@ -236,7 +236,9 @@ prepared, the Python app started in 0.05 seconds. Ffmpeg takes a further 418 MB.
 Phase 1 repeats most of these as `tests/test_live.py`, plus inline metadata. The control panels and the
 standalone binary were also tried by hand with Python and Node servers.
 
-**Not tested:** Linux, Intel Macs, Go, and corporate networks.
+CI runs `tests/test_live.py` on Linux and macOS, each on Intel and ARM.
+
+**Not tested:** Go and corporate networks.
 
 ## Phases
 
@@ -248,8 +250,7 @@ standalone binary were also tried by hand with Python and Node servers.
 | **3. Authors and upkeep** | `check` and `clean` | `check` catches an uncommitted file and a missing lockfile, and `clean` keeps only what installed apps use |
 | **4. Go** | Add the Go module | A Go app runs on a machine without Go, with little change outside its own module |
 
-Phase 1 is built but only tested on an Apple silicon Mac, so its Linux check is still open. Before phase
-2, also try a work laptop behind a corporate proxy. If mise can't be made to work there, revisit
+Before phase 2, try a work laptop behind a corporate proxy. If mise can't be made to work there, revisit
 this design.
 
 ## Alternatives considered
