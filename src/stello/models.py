@@ -6,6 +6,8 @@ files are often written by hand or by an agent.
 
 from __future__ import annotations
 
+import re
+import shlex
 from enum import Enum
 from pathlib import Path, PurePosixPath
 from typing import Any
@@ -54,6 +56,27 @@ class Arg(BaseModel):
         return self
 
 
+#: Languages an application can be written in. Each has a module in ``stello.runtimes``.
+RUNTIMES = ("node", "python")
+
+# No ":" or "/", which keeps mise's own prefixed forms (`npm:prettier`) out of manifests.
+_TOOL = re.compile(r"(?P<name>[A-Za-z0-9][\w.-]*)@(?P<version>[A-Za-z0-9][\w.+-]*)")
+
+
+def _parse_tool(value: str) -> tuple[str, str]:
+    match = _TOOL.fullmatch(value)
+    if match is None:
+        raise ValueError(f"must be written <name>@<version>, such as node@22, got {value!r}")
+    return match["name"], match["version"]
+
+
+def _split_command(value: str | None) -> list[str]:
+    try:
+        return shlex.split(value or "")
+    except ValueError as exc:
+        raise ValueError(f"is not a valid command ({exc}): {value!r}") from exc
+
+
 class Application(BaseModel):
     """A runnable application declared in a project's stello.yaml."""
 
@@ -62,7 +85,11 @@ class Application(BaseModel):
     name: str
     description: str | None = None
     dir: str
-    script: str
+    runtime: str
+    dependencies: str | None = None
+    tools: list[str] = []
+    build: str | None = None
+    run: str
     args: list[Arg] = []
 
     @field_validator("name")
@@ -70,15 +97,51 @@ class Application(BaseModel):
     def _validate_name(cls, value: str) -> str:
         return validate_name(value, kind="application")
 
-    @field_validator("dir", "script")
+    @field_validator("dir", "dependencies")
     @classmethod
-    def _safe_relative_path(cls, value: str) -> str:
+    def _safe_relative_path(cls, value: str | None) -> str | None:
+        if value is None:
+            return None
         path = PurePosixPath(value)
         if path.is_absolute():
             raise ValueError(f"must be a relative path, got {value!r}")
         if ".." in path.parts:
             raise ValueError(f"must not contain '..', got {value!r}")
         return value
+
+    @field_validator("runtime")
+    @classmethod
+    def _supported_runtime(cls, value: str) -> str:
+        name, _ = _parse_tool(value)
+        if name not in RUNTIMES:
+            raise ValueError(f"unsupported runtime {name!r}; stello supports {', '.join(RUNTIMES)}")
+        return value
+
+    @field_validator("tools")
+    @classmethod
+    def _valid_tools(cls, value: list[str]) -> list[str]:
+        for tool in value:
+            _parse_tool(tool)
+        return value
+
+    @field_validator("build", "run")
+    @classmethod
+    def _valid_command(cls, value: str | None) -> str | None:
+        if value is not None and not _split_command(value):
+            raise ValueError("must not be empty")
+        return value
+
+    @model_validator(mode="after")
+    def _unique_tools(self) -> "Application":
+        seen = {self.runtime_name}
+        for tool in self.tools:
+            name, _ = _parse_tool(tool)
+            if name in seen:
+                raise ValueError(f"tool {name!r} is listed more than once, or is the runtime")
+            if name == "uv" and self.runtime_name == "python":
+                raise ValueError("Python apps already get uv from stello; remove it from tools")
+            seen.add(name)
+        return self
 
     @model_validator(mode="after")
     def _unique_arg_names(self) -> "Application":
@@ -89,13 +152,23 @@ class Application(BaseModel):
             seen.add(arg.name)
         return self
 
+    @property
+    def runtime_name(self) -> str:
+        return _parse_tool(self.runtime)[0]
+
+    @property
+    def run_argv(self) -> list[str]:
+        """The start command, split into arguments."""
+        return _split_command(self.run)
+
+    @property
+    def build_argv(self) -> list[str]:
+        """The build command, split into arguments; empty if there is none."""
+        return _split_command(self.build)
+
     def resolved_dir(self, repo_root: Path) -> Path:
         """Absolute path to the application's working directory."""
         return (repo_root / self.dir).resolve()
-
-    def resolved_script(self, repo_root: Path) -> Path:
-        """Absolute path to the application's entrypoint script."""
-        return (self.resolved_dir(repo_root) / self.script).resolve()
 
 
 class Manifest(BaseModel):

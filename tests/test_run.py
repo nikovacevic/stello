@@ -10,7 +10,8 @@ def make_app():
         {
             "name": "model",
             "dir": "./apps/model",
-            "script": "./main.py",
+            "runtime": "python@3.12",
+            "run": "python main.py",
             "args": [
                 {"name": "scenario", "type": "string", "default": "base"},
                 {"name": "retries", "type": "int", "default": 3},

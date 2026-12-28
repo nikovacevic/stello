@@ -31,14 +31,12 @@ from __future__ import annotations
 import argparse
 import os
 from functools import partial
-from pathlib import Path
 
 from nicegui import app, run as ng_run, ui
 
 from stello import __version__, core
 from stello.models import Application, ArgType
 
-SELF_SCRIPT = Path(__file__).resolve()
 
 # The focusable panes, in Tab order.
 PANES = ("projects", "apps", "application")
@@ -67,14 +65,6 @@ refs: dict = {}                               # persistent widget handles (log, 
 
 def _label_for(project: str, app: Application) -> str:
     return f"{project}/{app.name}"
-
-
-def _would_relaunch_dashboard(project: str, app: Application) -> bool:
-    """True if launching ``app`` would start another instance of this dashboard."""
-    try:
-        return app.resolved_script(core.project_path(project)) == SELF_SCRIPT
-    except Exception:  # noqa: BLE001 - if we can't tell, fall through and let it try
-        return False
 
 
 def _default_value(arg) -> object:
@@ -177,7 +167,7 @@ def _start() -> None:
     if existing and existing.is_running():
         ui.notify(f"{app.name} is already running", type="warning")
         return
-    if _would_relaunch_dashboard(project, app):
+    if core.is_self(project, app.name):
         ui.notify("Refusing to launch the dashboard from itself", type="warning")
         return
     try:
@@ -764,7 +754,9 @@ def _index() -> None:
 def run(port: int = 8080, theme: str = "dark") -> None:
     """Launch the NiceGUI dashboard."""
     state["dark"] = theme.lower() != "light"
+    core.stop_all_on_signals()
     ui.run(
+        host="127.0.0.1",  # this page can install and run code, so keep it off the network
         port=port,
         title="stello dashboard",
         reload=False,

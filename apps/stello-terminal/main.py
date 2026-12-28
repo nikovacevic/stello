@@ -25,7 +25,6 @@ from __future__ import annotations
 
 import argparse
 import shlex
-from pathlib import Path
 
 from textual import work
 from textual.app import App, ComposeResult
@@ -39,7 +38,6 @@ from textual.widgets.option_list import Option
 from stello import core
 from stello.models import Application, ArgType
 
-SELF_SCRIPT = Path(__file__).resolve()
 
 
 def _args_summary(app: Application) -> str:
@@ -252,7 +250,6 @@ class StelloTUI(App):
         self.compact = compact
         self.projects: list[core.ProjectInfo] = []
         self.current_project: str | None = None
-        self.current_project_path: Path | None = None
         self.apps: list[Application] = []
         self.selected: Application | None = None
         self.load_error: str | None = None
@@ -290,7 +287,7 @@ class StelloTUI(App):
         if self.compact:
             apps_table.add_columns("app", "args")
         else:
-            apps_table.add_columns("app", "dir", "script", "args")
+            apps_table.add_columns("app", "runtime", "run", "args")
 
         # Stream supervised-app output regardless of whether a project exists yet, so the
         # panel keeps working after a project is initialized at runtime.
@@ -302,7 +299,6 @@ class StelloTUI(App):
     def _load_project(self, name: str) -> None:
         self.current_project = name
         try:
-            self.current_project_path = core.project_path(name)
             self.apps = core.apps_for(name)
             self.load_error = None
         except Exception as exc:  # surface manifest problems, don't crash
@@ -341,7 +337,6 @@ class StelloTUI(App):
 
         if not self.projects:
             self.current_project = None
-            self.current_project_path = None
             self.apps = []
             self._populate_apps()
             self.query_one("#arg-controls", VerticalScroll).remove_children()
@@ -368,11 +363,11 @@ class StelloTUI(App):
             if self.compact:
                 table.add_row(app.name, _args_summary(app), key=app.name)
             else:
-                table.add_row(app.name, app.dir, app.script, _args_summary(app), key=app.name)
+                table.add_row(app.name, app.runtime, app.run, _args_summary(app), key=app.name)
 
     def _render_controls(self, app: Application) -> None:
         self.selected = app
-        self.query_one("#detail", Static).update(f"[b]{app.name}[/b]\n{app.dir} → {app.script}")
+        self.query_one("#detail", Static).update(f"[b]{app.name}[/b]\n{app.runtime} → {app.run}")
         controls = self.query_one("#arg-controls", VerticalScroll)
         controls.remove_children()
         rows = []
@@ -579,13 +574,13 @@ class StelloTUI(App):
         output = self.query_one("#output", Log)
         overrides = self._collect_overrides(app)
         try:
-            cmd = core.command_for(self.current_project, app.name, overrides)
+            command = core.run_command(self.current_project, app.name, overrides)
         except Exception as exc:
             output.write_line(f"! {exc}")
             return
-        output.write_line(f"$ {' '.join(shlex.quote(part) for part in cmd)}")
+        output.write_line(f"$ stello {shlex.join(command)}")
 
-        if self._would_relaunch_tui(app):
+        if core.is_self(self.current_project, app.name):
             output.write_line("  (skipped) refusing to launch the terminal TUI from itself")
             return
         try:
@@ -597,15 +592,6 @@ class StelloTUI(App):
         self._procs[app.name] = proc
         output.write_line(f"  launched {app.name} (pid {proc.pid}) — streaming output:")
         self._refresh_run_buttons()
-
-    def _would_relaunch_tui(self, app: Application) -> bool:
-        """True if launching ``app`` would start another instance of this same TUI."""
-        if self.current_project_path is None:
-            return False
-        try:
-            return app.resolved_script(self.current_project_path) == SELF_SCRIPT
-        except Exception:
-            return False
 
     def _stop_selected(self) -> None:
         if self.selected is None:
@@ -645,6 +631,7 @@ class StelloTUI(App):
 
 def run(theme: str = "dark", compact: bool = False) -> None:
     """Launch the Textual TUI."""
+    core.stop_all_on_signals()
     StelloTUI(theme_name=theme, compact=compact).run()
 
 

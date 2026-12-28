@@ -1,7 +1,7 @@
 """Stello's UI-agnostic service layer.
 
 One place that orchestrates the lower-level modules (``projects``, ``git``, ``manifest``,
-``run``, ``uv``) into the operations a *front end* performs: browse projects, list and
+``run``, ``prepare``) into the operations a *front end* performs: browse projects, list and
 launch applications, and update projects.
 
 Stello is stateless: there is no active project. Every operation names the project it acts
@@ -14,15 +14,21 @@ are all thin views over this module, so behavior stays consistent across them.
 
 from __future__ import annotations
 
+import atexit
 import os
+import signal
 import subprocess
+import sys
 import threading
-from collections.abc import Sequence
-from dataclasses import dataclass
+import time
+import weakref
+from collections.abc import Callable
+from dataclasses import dataclass, replace
 from pathlib import Path
 
-from stello import git, projects, run, uv
+from stello import git, prepare, projects, run
 from stello.errors import ApplicationNotFoundError, ManifestError
+from stello.launch import Launch
 from stello.manifest import find_application, load_manifest
 from stello.models import Application, Manifest
 
@@ -43,6 +49,14 @@ class RefListing:
     current: str
     branches: list[str]
     tags: list[str]
+
+
+@dataclass(frozen=True)
+class AppListing:
+    """Every application found, and the projects whose ``stello.yaml`` couldn't be used."""
+
+    apps: list[tuple[str, Application]]
+    skipped: list[tuple[str, ManifestError]]
 
 
 # --- projects -------------------------------------------------------------
@@ -91,20 +105,22 @@ def apps_for(project: str) -> list[Application]:
     return load_manifest(projects.require_project(project)).applications
 
 
-def list_all_apps() -> list[tuple[str, Application]]:
+def list_all_apps() -> AppListing:
     """Every application across all projects, as ``(project, application)`` pairs.
 
-    A project whose ``stello.yaml`` is missing or malformed is skipped rather than aborting
-    the whole listing; callers that care can re-load that project to surface the error.
+    A project whose ``stello.yaml`` is missing or malformed doesn't abort the listing; it is
+    reported in ``skipped`` with its error, so front ends can say what's missing.
     """
     pairs: list[tuple[str, Application]] = []
+    skipped: list[tuple[str, ManifestError]] = []
     for name in projects.list_projects():
         try:
             apps = load_manifest(projects.project_path(name)).applications
-        except ManifestError:
+        except ManifestError as exc:
+            skipped.append((name, exc))
             continue
         pairs.extend((name, app) for app in apps)
-    return pairs
+    return AppListing(pairs, skipped)
 
 
 def describe_project(name: str) -> tuple[str, Manifest]:
@@ -131,64 +147,65 @@ def find_app(project: str, app_name: str) -> Application:
     return app
 
 
-def command_for(project: str, app_name: str, overrides: dict[str, str]) -> list[str]:
-    """The full ``uv run`` argv for launching ``app_name`` in ``project``."""
-    app = find_app(project, app_name)
-    directory = app.resolved_dir(projects.project_path(project))
-    return uv.command(directory, app.script, run.resolve_args(app, overrides))
+#: Set for every running app to its own ``<project>/<app>``.
+APP_ENV_VAR = "STELLO_APP"
 
 
-def run_app(project: str, app_name: str, overrides: dict[str, str]) -> int:
-    """Run ``app_name`` in ``project`` and block until it exits (for the CLI)."""
-    app = find_app(project, app_name)
-    directory = app.resolved_dir(projects.project_path(project))
-    return uv.run_app(directory, app.script, run.resolve_args(app, overrides))
+def run_app(
+    project: str, app_name: str, overrides: dict[str, str], report: Callable[[str], None]
+) -> int:
+    """Prepare ``app_name`` if needed, then become it (for the CLI).
 
-
-def launch_app(project: str, app_name: str, overrides: dict[str, str]) -> subprocess.Popen:
-    """Launch ``app_name`` in ``project`` as a detached process (for GUIs).
-
-    Returns the ``Popen`` handle so a front end can track/stop it. Stdio is discarded;
-    a supervising UI that wants logs should capture them itself.
+    On macOS and Linux this process turns into the app, so it doesn't return. ``report``
+    receives a line of text as each slow step starts.
     """
-    cmd = command_for(project, app_name, overrides)
-    return subprocess.Popen(
-        cmd, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, **_detached_kwargs()
-    )
+    app = find_app(project, app_name)
+    args = run.resolve_args(app, overrides)
+    launch = prepare.prepare(projects.project_path(project), app, args, report)
+    env = {**launch.env, APP_ENV_VAR: f"{project}/{app_name}"}
+    return replace(launch, env=env).replace_process()
 
 
-def _detached_kwargs() -> dict:
-    if os.name == "nt":  # pragma: no cover - exercised only on Windows
-        return {
-            "creationflags": subprocess.CREATE_NEW_PROCESS_GROUP  # type: ignore[attr-defined]
-            | getattr(subprocess, "DETACHED_PROCESS", 0)
-        }
-    return {"start_new_session": True}
+def run_command(project: str, app_name: str, overrides: dict[str, str]) -> list[str]:
+    """The ``stello run`` arguments that start ``app_name``, after checking they're valid."""
+    run.resolve_args(find_app(project, app_name), overrides)
+    settings = [part for name, value in overrides.items() for part in ("--set", f"{name}={value}")]
+    return ["run", f"{project}/{app_name}", *settings]
+
+
+def is_self(project: str, app_name: str) -> bool:
+    """True if the current process is itself running as this application."""
+    return os.environ.get(APP_ENV_VAR) == f"{project}/{app_name}"
 
 
 class LaunchedProcess:
     """A launched application whose output is captured for live streaming.
 
-    Unlike :func:`launch_app` (fire-and-forget, detached), a supervised process is a child
-    of the launcher: its merged stdout/stderr is pumped into a thread-safe line buffer that
-    a UI can poll, and it can be stopped. Closing the supervisor ends the child.
+    The app is a child of the launcher: its merged stdout/stderr is pumped into a thread-safe line buffer that
+    a UI can poll, and it can be stopped.
+
+    The app gets its own process group, because the process we start is often a wrapper
+    (``uv run``, and later ``npm start``) around the real one, and may not take it down when
+    stopped. The group is detached from the terminal, so Ctrl-C no longer reaches the app by
+    itself; :func:`stop_all` runs at interpreter exit to end whatever is still running.
     """
 
-    def __init__(self, label: str, cmd: Sequence[str]) -> None:
+    def __init__(self, label: str, launch: Launch) -> None:
         self.label = label
         # A child whose stdout is a pipe (not a TTY) defaults to block buffering, so its
         # output wouldn't surface until the buffer fills or it exits — making the live log
         # appear only once the app stops. PYTHONUNBUFFERED forces the child to flush each
         # line as it's written, so a supervising UI can stream output in real time.
-        env = {**os.environ, "PYTHONUNBUFFERED": "1"}
-        self._proc = subprocess.Popen(
-            list(cmd),
+        launch = replace(launch, env={**launch.env, "PYTHONUNBUFFERED": "1"})
+        self._proc = launch.spawn(
+            stdin=subprocess.DEVNULL,  # the terminal belongs to the supervising UI
             stdout=subprocess.PIPE,
             stderr=subprocess.STDOUT,
             text=True,
             bufsize=1,
-            env=env,
+            start_new_session=True,  # ignored on Windows
         )
+        _supervised.add(self)
         self._lines: list[str] = []
         self._lock = threading.Lock()
         self._thread = threading.Thread(target=self._pump, daemon=True)
@@ -217,7 +234,45 @@ class LaunchedProcess:
             return list(self._lines)
 
     def stop(self) -> None:
-        self._proc.terminate()
+        """Ask the app, and any processes it started, to exit. Returns immediately.
+
+        The first process is asked alone, because some wrappers (``uv run``) pass the signal
+        on and the app would otherwise get it twice, possibly mid-cleanup. Whatever is left
+        once it exits, or after a few seconds, is then asked directly.
+        """
+        if self.is_running():
+            self._proc.terminate()
+            threading.Thread(target=self._stop_leftovers, daemon=True).start()
+        else:
+            self._signal_group(signal.SIGTERM)
+
+    def _stop_leftovers(self, timeout: float = 5.0) -> None:
+        deadline = time.monotonic() + timeout
+        while self.is_running() and time.monotonic() < deadline:
+            time.sleep(0.05)
+        self._signal_group(signal.SIGTERM)
+
+    def kill(self) -> None:
+        """Force the app, and any processes it started, to exit."""
+        self._signal_group(getattr(signal, "SIGKILL", signal.SIGTERM))
+
+    def has_survivors(self) -> bool:
+        """True while any process in the app's group is alive, even if the first has exited."""
+        if self.is_running():
+            return True
+        return os.name != "nt" and self._signal_group(0)
+
+    def _signal_group(self, sig: int) -> bool:
+        """Signal the app's whole process group; False if there was nothing to signal."""
+        if os.name == "nt":  # pragma: no cover - no process groups to signal
+            self._proc.terminate()
+            return True
+        try:
+            os.killpg(self._proc.pid, sig)  # the app leads its group, so pgid == pid
+        except (ProcessLookupError, PermissionError):
+            # Gone. macOS reports a group of only zombies as a permission error.
+            return False
+        return True
 
     def wait(self, timeout: float | None = None) -> int:
         """Wait for exit (and for output to drain); return the exit code."""
@@ -226,10 +281,62 @@ class LaunchedProcess:
         return code
 
 
+# Weak, so tracking a process for exit doesn't keep its captured output in memory. A running
+# app's pump thread holds a reference, so it can't drop out of the set while it matters.
+_supervised: weakref.WeakSet[LaunchedProcess] = weakref.WeakSet()
+
+
+def stop_all(grace: float = 3.0) -> None:
+    """Stop every supervised app, force-killing any that outlast ``grace`` seconds."""
+    # The same two steps as LaunchedProcess.stop, but without a thread per app: Python can't
+    # start threads once the interpreter is exiting.
+    remaining = [proc for proc in list(_supervised) if proc.has_survivors()]
+    for proc in remaining:
+        if proc.is_running():
+            proc._proc.terminate()
+    asked: set[LaunchedProcess] = set()
+    deadline = time.monotonic() + grace
+    while remaining and time.monotonic() < deadline:
+        for proc in remaining:
+            if proc not in asked and not proc.is_running():
+                proc._signal_group(signal.SIGTERM)
+                asked.add(proc)
+        time.sleep(0.05)
+        remaining = [proc for proc in remaining if proc.has_survivors()]
+    for proc in remaining:
+        proc.kill()
+
+
+atexit.register(stop_all)
+
+
+def stop_all_on_signals() -> None:
+    """Also run :func:`stop_all` when a signal ends the front end, skipping normal exit.
+
+    Covers the terminal closing (SIGHUP) and being asked to stop (SIGTERM). For front ends to
+    call from the main thread at startup.
+    """
+
+    def _handle(signum: int, _frame: object) -> None:
+        stop_all()
+        signal.signal(signum, signal.SIG_DFL)
+        os.kill(os.getpid(), signum)
+
+    signal.signal(signal.SIGTERM, _handle)
+    if hasattr(signal, "SIGHUP"):  # absent on Windows
+        signal.signal(signal.SIGHUP, _handle)
+
+
 def launch_supervised(project: str, app_name: str, overrides: dict[str, str]) -> LaunchedProcess:
-    """Launch ``app_name`` in ``project`` as a supervised child with captured output."""
-    cmd = command_for(project, app_name, overrides)
-    return LaunchedProcess(f"{project} · {app_name}", cmd)
+    """Launch ``app_name`` in ``project`` as a supervised child with captured output.
+
+    The child is ``stello run``, so preparing the app happens there: the UI isn't blocked, the
+    progress shows up in the app's log, and stopping works at any point.
+    """
+    command = run_command(project, app_name, overrides)
+    return LaunchedProcess(
+        f"{project} · {app_name}", Launch([sys.executable, "-m", "stello.cli", *command])
+    )
 
 
 # --- updates --------------------------------------------------------------

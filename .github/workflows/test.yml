@@ -1,0 +1,47 @@
+name: Test
+
+on: push
+
+permissions:
+  contents: read
+
+jobs:
+  # Stello's own code, on every Python version it supports. macOS runners are scarce, so there
+  # only the oldest and newest.
+  unit:
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-latest]
+        python: ["3.11", "3.12", "3.13", "3.14"]
+        include:
+          - {os: macos-latest, python: "3.11"}
+          - {os: macos-latest, python: "3.14"}
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 10
+    env:
+      UV_PYTHON: ${{ matrix.python }}
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          # hatch-vcs needs the tags to compute the version.
+          fetch-depth: 0
+      - uses: astral-sh/setup-uv@v6
+      - run: uv run pytest
+
+  # Real apps, with tools downloaded by mise, on every platform stello supports.
+  live:
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-latest, ubuntu-24.04-arm, macos-latest, macos-15-intel]
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 15
+    env:
+      STELLO_LIVE_TESTS: "1"
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+      - uses: astral-sh/setup-uv@v6
+      - run: uv run pytest tests/test_live.py

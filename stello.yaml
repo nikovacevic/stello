@@ -3,7 +3,8 @@ applications:
   - name: terminal
     description: A Textual TUI control panel for browsing, running, and updating projects.
     dir: ./apps/stello-terminal
-    script: ./main.py
+    runtime: python@3.13
+    run: python main.py
     args:
       - name: theme
         description: Color theme — dark or light.
@@ -16,7 +17,8 @@ applications:
   - name: dashboard
     description: A NiceGUI web control panel for browsing, running, and updating projects.
     dir: ./apps/stello-dashboard
-    script: ./main.py
+    runtime: python@3.13
+    run: python main.py
     args:
       - name: port
         description: Port to serve the web UI on.

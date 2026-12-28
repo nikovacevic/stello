@@ -57,9 +57,9 @@ jobs:
       fail-fast: false
       matrix:
         include:
-          - os: macos-14
+          - os: macos-15
             asset: stello-macos-arm64
-          - os: macos-13
+          - os: macos-15-intel
             asset: stello-macos-x86_64
           - os: ubuntu-22.04 # oldest supported glibc = broadest Linux compatibility
             asset: stello-linux-x86_64
