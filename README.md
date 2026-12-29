@@ -1,224 +1,290 @@
 # Stello
 
-Publish, share, and run applications locally — no infrastructure to deploy.
+Share apps with your team and run them locally, with no infrastructure to deploy.
 
-Stello lets teams clone, update, and run each other's Python and Node apps from a single
-command line, entirely on the local machine. It installs whatever each app needs, so users
-don't have to.
+Put your Python and Node apps in a git repository. Your team installs it with one command, and
+stello sets up everything the apps need: the language, packages, and other tools.
 
-## Status
+> **Early alpha.** It works, but expect rough edges and breaking changes.
 
-Early alpha — but it works! You can install stello, initialize and upgrade projects,
-and run applications. Expect rough edges and breaking changes.
+**[Get started](#get-started)** · **[Build an app](#build-an-app)** ·
+**[How it works](#how-it-works)** · **[Commands](#commands)**
 
-## Getting started
+## Get started
 
-### Install
+You need macOS or Linux, and [git](https://git-scm.com/downloads).
 
-The quickest way — a standalone binary, with no prerequisites:
+**1. Install stello**
 
 ```bash
 curl -LsSf https://raw.githubusercontent.com/nikovacevic/stello/main/install.sh | sh
 ```
 
-Already have Python tooling? Install from PyPI instead:
+Then open a new terminal. ([Other ways to install](#other-ways-to-install))
+
+**2. Install a project**
+
+A project is a git repository containing one or more apps. Try stello's own, which has two:
+
+```bash
+stello install stello https://github.com/nikovacevic/stello.git
+```
+
+The first install takes longest, because it downloads the tools the apps need.
+
+**3. Run an app**
+
+```bash
+stello run stello/terminal
+```
+
+This is a control panel for browsing, running, and updating your projects. There's a web version
+too: `stello run stello/dashboard`.
+
+<img width="1628" height="822" alt="The terminal control panel" src="https://github.com/user-attachments/assets/2674d3ba-f53c-4e6e-a264-622b979e6268" />
+
+<img width="1695" height="1109" alt="The dashboard control panel" src="https://github.com/user-attachments/assets/f2761cd4-8aae-4241-8358-015d1a8bca9e" />
+
+**Next,** install your team's project the same way, using any name you like and its git URL. Private
+repositories work if you can already clone them with git.
+
+> **Only install projects from people you trust.** Installing a project runs code from it, and its
+> apps can do anything you can do on your computer.
+
+### Other ways to install
+
+With [uv](https://docs.astral.sh/uv/) or pipx, which is also the way to install on Linux ARM:
 
 ```bash
 uv tool install stello    # or: pipx install stello
 ```
 
-Or build the latest straight from source (this route needs `git` and `uv`):
+The latest unreleased version:
 
 ```bash
 uv tool install git+https://github.com/nikovacevic/stello.git
 ```
 
-> **You also need [`git`](https://git-scm.com/),** which stello uses to fetch projects. Everything
-> else an app needs — Python, Node, packages, and other tools — stello installs along with
-> the project, kept separate from your own setup.
+If the `stello` command isn't found afterward, run `uv tool update-shell` and open a new terminal.
 
-Run `stello` for a list of commands:
+## Build an app
 
-```bash
-stello
+Any command-line, terminal, or web app that runs locally can be a stello app. You add one file,
+`stello.yaml`, that says how to run it.
 
- Usage: stello [OPTIONS] COMMAND [ARGS]...
+### Your first app
 
- Publish, share, and run applications locally — no infrastructure to deploy.
-
-╭─ Options ────────────────────────────────────────────────────────────────────────────────────────────╮
-│ --version          Show the version and exit.                                                        │
-│ --help             Show this message and exit.                                                       │
-╰──────────────────────────────────────────────────────────────────────────────────────────────────────╯
-╭─ Commands ───────────────────────────────────────────────────────────────────────────────────────────╮
-│ install   Clone a remote git repo and install it as a new project, ready to run.                     │
-│ remove    Remove an initialized project, deleting its local clone.                                   │
-│ update    Fetch a project (or all projects), update its checkout, and set up its applications.       │
-│ run       Run an application, first setting up anything it needs.                                    │
-│ apps      List every application across all projects, as `<project>/<app>`.                          │
-│ projects  List initialized projects and the ref each is on.                                          │
-│ refs      List the branches and tags available for a project, marking the current one.               │
-│ check     Check a project you're writing, as last committed, before publishing it.                   │
-│ clean     Free disk space by removing downloads that no installed application needs.                 │
-╰──────────────────────────────────────────────────────────────────────────────────────────────────────╯
-```
-
-If you installed from PyPI or source and the `stello` command isn't found afterward, add
-uv's bin dir to your PATH and try again (the standalone install script handles this for you):
+**1. Create a git repository with an app in it**
 
 ```bash
-uv tool update-shell
+mkdir my-tools && cd my-tools && git init
 ```
 
-After `stello` is installed, the first step is to install a project:
+Save this as `hello.py`:
 
-```bash
-stello install <project> <git_remote_url|local_git_directory> [--ref <branch|tag|commit>]
+```python
+import argparse
+
+parser = argparse.ArgumentParser()
+parser.add_argument("--name")
+parser.add_argument("--loud", action="store_true")
+args = parser.parse_args()
+
+greeting = f"Hello, {args.name}!"
+print(greeting.upper() if args.loud else greeting)
 ```
 
-This also sets up every app in the project: its language, packages, and build. That runs code from
-the project, so only install projects from people you trust. Add `--no-prepare` to leave the setup
-until you first run each app.
-
-The project simply needs a `stello.yaml` file at its root, which describes one or more applications:
+**2. Describe it in `stello.yaml`,** at the root of the repository
 
 ```yaml
-description: The team's shared models.   # optional
+description: My team's tools.
 applications:
-  - name: model
-    description: Forecasts revenue.       # optional
-    dir: ./apps/model            # working directory
-    runtime: python@3.12         # language and version
-    run: python main.py          # start command
+  - name: hello
+    description: Says hello.
+    dir: .
+    runtime: python@3.13
+    run: python hello.py
     args:
-      - name: scenario
-        description: Which scenario to run.  # optional
-        type: string
-        default: base
-      - name: verbose
+      - name: name
+        description: Who to greet.
+        default: world
+      - name: loud
         type: bool
         default: false
-  - name: webapp
-    dir: ./apps/ui
-    runtime: node@22
-    build: npm run build         # optional
-    run: npm start --
-    tools: [pandoc@3]            # optional: other programs the app needs
 ```
 
-Python apps list their packages in a `pyproject.toml`, and Node apps in a `package.json` with a
-committed `package-lock.json`. To use a `requirements.txt`, or a script with inline metadata, add
-`dependencies: ./requirements.txt` (or the script's path).
-
-Descriptions are optional at every level and are surfaced by `stello describe`.
-
-Before you publish a project, commit your work and check it:
+**3. Commit and check it**
 
 ```bash
+git add . && git commit -m "Add hello"
 stello check
 ```
 
-This sets up every app from a clean copy, the way your users will get it. It catches problems such as
-files you forgot to commit, missing lockfiles, and builds that fail.
+`stello check` sets up every app from a clean copy of your last commit, which is what your users
+get. It catches files you forgot to commit, missing lockfiles, and failing builds. It doesn't start
+the apps.
 
-From there, you can list apps and run one:
-
-```bash
-stello apps
-```
-```bash
-stello run <project>/<application>
-```
-
-To pick up updates, as authors push to the underlying project repo, simply run update:
+**4. Try it as a user would**
 
 ```bash
-stello update <project>
+stello install my-tools .
+stello run my-tools/hello --set name=Ada --set loud=true    # HELLO, ADA!
 ```
 
-Tools and downloads add up over time. To remove the ones your installed apps don't need:
+To try later changes, commit them and run `stello update my-tools`.
+
+**5. Share it.** Push the repository to GitHub or any other git host. Your team runs:
 
 ```bash
-stello clean
+stello install my-tools <git-url>
 ```
 
-We recommend starting by installing the `stello` repo itself, which contains two control planes.
+When you push changes, they get them with `stello update my-tools`.
 
-### Run Stello Control Planes on Stello
+### Packages
 
-Stello has two control planes:
-1. `stello/terminal`, a [Textual](https://textual.textualize.io/) TUI
-2. `stello/dashboard`, a [NiceGUI](https://nicegui.io/) web UI
+Commit the file that lists your app's packages, and its lockfile, so everyone gets the same versions.
 
-Both browse your projects and list/launch their apps. Both are stello apps, declared in this repo's `stello.yaml` file, so
-you can either stick to the super-light CLI, or run one (or both) of the control planes with ease.
+| Your app uses | Commit | Add to `stello.yaml` |
+| --- | --- | --- |
+| Python with `pyproject.toml` (recommended) | `pyproject.toml` and `uv.lock` | Nothing |
+| Python with `requirements.txt` | `requirements.txt` | `dependencies: ./requirements.txt` |
+| A Python script with [inline metadata](https://packaging.python.org/en/latest/specifications/inline-script-metadata/) | The script | `dependencies: ./script.py` |
+| Node | `package.json` and `package-lock.json` | Nothing |
 
-The terminal TUI also manages projects with single keys: `u` updates the highlighted project, `i` installs a new one from
-a remote URL (with an optional ref), `r` removes the highlighted project, and `f` lists its branches and tags to switch
-between them.
+### `stello.yaml` reference
+
+One file can describe several apps, in different languages:
+
+```yaml
+applications:
+  - name: model
+    dir: ./apps/model
+    runtime: python@3.12
+    run: python main.py
+  - name: webapp
+    dir: ./apps/ui
+    runtime: node@22
+    build: npm run build
+    run: npm start --
+    tools: [pandoc@3]
+```
+
+| Field | Required | What it is |
+| --- | --- | --- |
+| `name` | Yes | The app's name, unique in the file. |
+| `dir` | Yes | The folder the app runs in, relative to the repository root. |
+| `runtime` | Yes | `python@<version>` or `node@<version>`. |
+| `run` | Yes | The command that starts the app. |
+| `description` | No | Shown by `stello describe`. The file can also have one at the top, for the project. |
+| `dependencies` | No | The file listing the app's packages, relative to `dir`, if it isn't the standard one. |
+| `tools` | No | Other programs the app needs, as `<name>@<version>`, from [this list](https://mise.jdx.dev/registry.html). |
+| `build` | No | A command to run after packages are installed. |
+| `args` | No | Options users can set. Each has a `name`, a `default`, and optionally a `description` and a `type`: `string` (the default), `int`, or `bool`. |
+
+- **Args become flags.** Stello adds `--name value` to your `run` command for each arg, using the
+  default unless the user sets it. A `bool` adds `--name` when true and nothing when false. End an
+  `npm start` command with `--`, so npm passes the flags on.
+- **`build` and `run` don't use a shell,** so pipes, `&&`, and `$VARIABLES` don't work in them. Put
+  those in a script.
+- **Versions can be partial.** `node@22` means the newest Node 22 when stello first installs it. Use a
+  full version to give everyone the same one.
+
+## How it works
+
+Stello is a small command-line tool that coordinates two others:
+
+- **[git](https://git-scm.com/)** delivers the apps. A project is an ordinary clone of its
+  repository, so sharing needs no server or registry beyond your git host.
+- **[mise](https://mise.jdx.dev/)** installs the tools: Python, Node, and anything listed in
+  `tools`. Stello downloads its own copy and keeps it separate from any mise, Python, or Node you
+  already have.
+
+```text
+      Author                                      Your git host
+  ┌──────────────┐           git push           ┌───────────────┐
+  │ stello.yaml  │ ───────────────────────────> │  repository   │
+  │ + app code   │                              └───────┬───────┘
+  └──────────────┘                                      │
+                                                        │ git clone, git fetch
+  User's computer                                       │
+  ┌─────────────────────────────────────────────────────┼─────────────┐
+  │                                                     v             │
+  │  ┌──────────────────┐                  ┌───────────────────────┐  │
+  │  │      stello      │ ──── git ──────> │ ~/.stello/projects/   │  │
+  │  │                  │                  │ app code and builds   │  │
+  │  │ install, update: │                  └───────────┬───────────┘  │
+  │  │   get and set up │                              │              │
+  │  │                  │                              v              │
+  │  │ run:             │                  ┌───────────────────────┐  │
+  │  │   start the app  │ ───────────────> │      running app      │  │
+  │  │                  │                  └───────────────────────┘  │
+  │  │                  │                              ^              │
+  │  │                  │                              │              │
+  │  │                  │                  ┌───────────┴───────────┐  │
+  │  │                  │ ──── mise ─────> │ ~/.stello/tools/      │  │
+  │  └──────────────────┘                  │ Python, Node, uv, ... │  │
+  │                                        └───────────────────────┘  │
+  │                                                     ^             │
+  └─────────────────────────────────────────────────────┼─────────────┘
+                                                        │ downloads
+                                                ┌───────┴───────┐
+                                                │ tool websites │
+                                                └───────────────┘
+```
+
+**`stello install`** clones the repository, then sets up each app in its `stello.yaml`:
+
+1. mise installs the app's language and tools.
+2. uv (for Python) or npm (for Node) installs its packages.
+3. Its `build` command runs, if it has one.
+
+**`stello update`** fetches the latest code and sets up whatever changed. It discards any edits you
+made to the project's files under `~/.stello`.
+
+**`stello run`** finishes any setup still needed, then hands over to the app. The app runs directly
+on your computer, not in a container or a sandbox.
+
+Everything is kept in `~/.stello`. Set `STELLO_HOME` to use another folder.
+
+| Folder | Contents |
+| --- | --- |
+| `projects/` | One git clone per project |
+| `tools/` | mise and the tools it installed |
+| `cache/` | Downloaded packages |
+| `bin/` | Stello itself, if you used the install script |
+
+## Commands
+
+| Command | What it does |
+| --- | --- |
+| `stello install <project> <git-url>` | Install a project and set up its apps |
+| `stello apps` | List every app |
+| `stello run <project>/<app>` | Run an app. Set its args with `--set name=value` |
+| `stello describe <project>[/<app>]` | Show details of a project, or of an app and its args |
+| `stello projects` | List projects and the version each is on |
+| `stello refs <project>` | List a project's branches and tags |
+| `stello update <project>` | Get the latest version. Use `--all` for every project |
+| `stello update <project> --ref <ref>` | Switch to a branch, tag, or commit |
+| `stello remove <project>` | Delete a project from your computer |
+| `stello check` | Check a project you're writing before you share it |
+| `stello clean` | Free disk space by removing tools and downloads no app needs |
+
+A project on a branch follows that branch when you update. A project on a tag or commit stays there
+until you switch it.
+
+Run `stello <command> --help` for every option.
+
+## Contributing
+
+You need git and [uv](https://docs.astral.sh/uv/). From a clone of this repository:
 
 ```bash
-stello install stello https://github.com/nikovacevic/stello.git
-stello run stello/terminal
+uv run stello --help    # run stello from source
+uv run pytest           # run the tests
 ```
 
-<img width="1628" height="822" alt="stello-terminal" src="https://github.com/user-attachments/assets/2674d3ba-f53c-4e6e-a264-622b979e6268" />
-
-```bash
-stello run stello/dashboard
-```
-
-<img width="1695" height="1109" alt="stello-dashboard" src="https://github.com/user-attachments/assets/f2761cd4-8aae-4241-8358-015d1a8bca9e" />
-
-Enjoy the control planes. But as a reminder, everything the panels do (and more) is available directly on the CLI:
-
-```bash
-stello run <project>/<app>         # run an app
-stello apps                        # list every app, as <project>/<app>
-stello describe <project>/<app>    # describe an app
-
-stello projects                    # list projects and the ref each is on
-stello install <name> <git_url>    # install a new project from a git repo
-stello describe <project>          # describe a project (or an app: <project>/<app>)
-stello update <project>            # fetch and update a project (stays on current ref)
-stello remove <project>            # install a new project from a git repo
-```
-
-## Development
-
-Run from a source checkout without installing:
-
-```bash
-uv run stello --help
-```
-
-The `terminal` and `dashboard` apps reuse stello's own library, and each app's uv project
-depends on stello via a `../..` path source — so once cloned into `~/.stello/projects/stello`,
-they build stello from that clone, not from your dev checkout.
-
-### Building
-
-Build the sdist and wheel with uv — no virtualenv or extra tooling required:
-
-```bash
-uv build
-```
-
-The version is derived from git tags by `hatch-vcs`, so build from a checkout that has the
-tags present (a shallow clone without them resolves to a `0.0.0`-style dev version).
-
-If you'd rather build without uv — for example on an externally-managed machine (PEP 668)
-where you can't install into the system Python — do it inside a standard virtual environment.
-A `python3 -m venv` already bundles pip, so you only add the `build` frontend:
-
-```bash
-python3 -m venv .venv
-source .venv/bin/activate
-python3 -m pip install --upgrade pip build
-python3 -m build
-```
-
-To cut a release and publish to PyPI, see [`RELEASE.md`](RELEASE.md).
-
-See [`agents/product.md`](agents/product.md) for the product spec and
-[`AGENTS.md`](AGENTS.md) for development guidance.
+See [`AGENTS.md`](https://github.com/nikovacevic/stello/blob/main/AGENTS.md) for the architecture and
+conventions, [`agents/product.md`](https://github.com/nikovacevic/stello/blob/main/agents/product.md)
+for the product spec, and [`RELEASE.md`](https://github.com/nikovacevic/stello/blob/main/RELEASE.md)
+for building and releasing.
