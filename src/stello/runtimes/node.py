@@ -23,6 +23,9 @@ class Node:
     def package_dir(self, app: Application, directory: Path, repo_root: Path) -> Path:
         return (directory / (app.dependencies or LOCKFILE)).resolve().parent
 
+    def advice(self, app: Application, directory: Path, repo_root: Path) -> list[str]:
+        return []  # a missing lockfile is already an error
+
     def install(self, ctx: Context) -> PackageInstall | None:
         declared = ctx.app.dependencies
         lockfile = ctx.directory / (declared or LOCKFILE)

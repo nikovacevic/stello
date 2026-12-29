@@ -2,6 +2,7 @@ import pytest
 from typer.testing import CliRunner
 
 from stello import cli, core, paths
+from stello.clean import CleanResult
 from stello.errors import (
     ApplicationNotFoundError,
     AppRunningError,
@@ -363,3 +364,24 @@ def test_update_warns_about_running_apps(make_origin, monkeypatch):
     assert result.exit_code == 0
     assert "Restart afterwards: hello." in result.stderr
     assert "will be set up when it next starts" in result.stderr
+
+
+def test_check(make_origin):
+    good = make_origin(manifest=APP_MANIFEST.replace("python main.py", "cowsay"))
+    result = runner.invoke(cli.app, ["check", str(good)])
+    assert result.exit_code == 0, result.stderr
+    assert result.stdout == "hello: OK\n"
+
+    bad = make_origin(name="bad", manifest=APP_MANIFEST)
+    result = runner.invoke(cli.app, ["check", str(bad)])
+    assert result.exit_code == 1
+    assert "Problem: hello: `run` uses main.py, which doesn't exist." in result.stderr
+
+
+def test_clean(monkeypatch):
+    found = CleanResult(["node@20.1.0"], 200_000_000, ["odd"], PrepareError("offline"))
+    monkeypatch.setattr(core.clean, "clean", lambda report: found)
+    result = runner.invoke(cli.app, ["clean"])
+    assert result.exit_code == 0
+    assert result.stdout == "Removed node@20.1.0\nFreed 200 MB.\n"
+    assert "'odd'" in result.stderr and "offline" in result.stderr

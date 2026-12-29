@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+from pathlib import Path
 from typing import Annotated, Optional
 
 import typer
@@ -296,6 +297,43 @@ def refs(
         typer.echo("Tags:")
         for name in listing.tags:
             typer.echo(_line(name))
+
+
+@app.command()
+def check(
+    path: Annotated[
+        Path, typer.Argument(help="The project's directory.", exists=True, file_okay=False)
+    ] = Path("."),
+) -> None:
+    """Check a project you're writing, as last committed, before publishing it.
+
+    Sets up every application from a clean copy, but doesn't start them.
+    """
+    result = core.check_project(path, _report)
+    for name in result.ready:
+        typer.echo(f"{name}: OK")
+    for warning in result.warnings:
+        _warn(warning)
+    for problem in result.problems:
+        typer.secho(f"Problem: {problem}", fg=typer.colors.RED, err=True)
+    if result.problems:
+        raise typer.Exit(1)
+
+
+@app.command()
+def clean() -> None:
+    """Free disk space by removing downloads that no installed application needs."""
+    result = core.clean_up(_report)
+    for project in result.skipped:
+        _warn(
+            f"{project!r} has a missing or invalid stello.yaml, so any tools only it uses were "
+            "removed. They'll be downloaded again if needed."
+        )
+    if result.cache_error is not None:
+        _warn(f"kept the downloaded Python packages, because refreshing them failed: {result.cache_error}")
+    for tool in result.removed:
+        typer.echo(f"Removed {tool}")
+    typer.echo(f"Freed {result.freed / 1_000_000:.0f} MB.")
 
 
 def run_cli() -> None:

@@ -20,7 +20,7 @@ import sys
 import tarfile
 import tempfile
 import urllib.request
-from collections.abc import Callable, Sequence
+from collections.abc import Callable, Collection, Sequence
 from pathlib import Path
 
 from stello import paths
@@ -65,6 +65,35 @@ def are_installed(tools: Sequence[str]) -> bool:
     return _executable().exists() and all(
         _run("where", tool, quiet=True).returncode == 0 for tool in tools
     )
+
+
+def prune(needed: Collection[str]) -> list[str]:
+    """Remove everything but the ``needed`` tools, returning what went as ``name@version``."""
+    current = _executable().parent
+    if current.parent.is_dir():
+        for version in current.parent.iterdir():
+            if version != current:
+                shutil.rmtree(version, ignore_errors=True)
+    if not _executable().exists():
+        return []
+
+    # `where` turns a partial version into the one apps actually get.
+    found = (_run("where", tool, quiet=True) for tool in needed)
+    keep = {Path(f.stdout.strip()).resolve() for f in found if f.returncode == 0}
+    listing = _run("ls", "--json")
+    if listing.returncode != 0:
+        raise ToolError("Could not list the installed tools.")
+    unused = [
+        f"{name}@{version['version']}"
+        for name, versions in json.loads(listing.stdout).items()
+        for version in versions
+        if version["installed"] and Path(version["install_path"]).resolve() not in keep
+    ]
+    if unused and _run("uninstall", *unused).returncode != 0:
+        raise ToolError(f"Could not remove {', '.join(unused)}.")
+    if not needed:
+        shutil.rmtree(current.parent, ignore_errors=True)  # then nothing needs mise either
+    return unused
 
 
 def _home() -> Path:

@@ -10,12 +10,13 @@ from __future__ import annotations
 import hashlib
 import json
 from collections.abc import Callable
+from contextlib import AbstractContextManager
 from pathlib import Path
 
 from stello import git, mise, paths, runtimes
 from stello.errors import AppRunningError, DependencyError, PrepareError
 from stello.launch import Launch
-from stello.locks import AppLocks
+from stello.locks import AppLocks, running_apps, tools_lock
 from stello.models import Application
 
 Report = Callable[[str], None]
@@ -29,7 +30,8 @@ def prepare(repo_root: Path, app: Application, report: Report) -> None:
 
     Raises ``AppRunningError`` if that would replace files under a running app.
     """
-    _Setup(repo_root, app, report).prepare()
+    with _using_tools(report):
+        _Setup(repo_root, app, report).prepare()
 
 
 def start(repo_root: Path, app: Application, args: list[str], report: Report) -> Launch:
@@ -37,20 +39,40 @@ def start(repo_root: Path, app: Application, args: list[str], report: Report) ->
 
     The current process is marked as running the app, so it should go on to become it.
     """
-    return _Setup(repo_root, app, report).start(args)
+    with _using_tools(report):
+        return _Setup(repo_root, app, report).start(args)
 
 
 def is_prepared(repo_root: Path, app: Application) -> bool:
     """True if ``app`` has been prepared as it is now, and its tools are still installed."""
     repo_root = repo_root.resolve()
     recorded = _Stamps(repo_root).match(f"prepared-{app.name}", _version(repo_root, app))
-    return recorded and mise.are_installed(_tools(app))
+    return recorded and mise.are_installed(tools_for(app))
 
 
 def is_running(repo_root: Path, app: Application) -> bool:
     """True if ``app`` was started by any stello command or control panel and is still going."""
     repo_root = repo_root.resolve()
     return _locks(repo_root, app).is_running()
+
+
+def running_in(repo_root: Path) -> list[str]:
+    """Names of every running app in the project, including any its manifest no longer lists."""
+    return running_apps(_state_dir(repo_root.resolve()))
+
+
+def refill_cache(repo_root: Path, app: Application, report: Report) -> None:
+    """Download again whatever a prepared ``app`` runs from stello's cache, if anything.
+
+    For ``stello clean``, which already holds the tools lock.
+    """
+    _Setup(repo_root, app, report).refill_cache()
+
+
+def _using_tools(report: Report) -> AbstractContextManager[None]:
+    return tools_lock(
+        exclusive=False, on_wait=lambda: report("Waiting for `stello clean` to finish...")
+    )
 
 
 class _Setup:
@@ -82,6 +104,10 @@ class _Setup:
         argv = self.runtime.command(self.ctx, [*self.app.run_argv, *args])
         return Launch(argv, self.directory, self.env)
 
+    def refill_cache(self) -> None:
+        self._get_tools()
+        self._warm_up()
+
     def _check_files(self) -> None:
         app = self.app
         if not self.directory.is_dir():
@@ -94,7 +120,7 @@ class _Setup:
             )
 
     def _get_tools(self) -> None:
-        path = mise.path_for(_tools(self.app), self.report)
+        path = mise.path_for(tools_for(self.app), self.report)
         self.ctx = runtimes.Context(
             app=self.app,
             repo_root=self.repo_root,
@@ -110,9 +136,12 @@ class _Setup:
         if self.stamps.match(stamp, version):
             return
         with self.stamps.update(stamp, version):
-            warm_up = self.runtime.warm_up(self.ctx)
-            if warm_up is not None:
-                self._step(Launch(warm_up, self.directory, self.env))
+            self._warm_up()
+
+    def _warm_up(self) -> None:
+        warm_up = self.runtime.warm_up(self.ctx)
+        if warm_up is not None:
+            self._step(Launch(warm_up, self.directory, self.env))
 
     def _install_and_build(self) -> None:
         app, ctx = self.app, self.ctx
@@ -138,7 +167,7 @@ class _Setup:
             built = _digest(
                 installed,
                 str(ctx.runtime_dir),
-                *_tools(app),
+                *tools_for(app),
                 *app.build_argv,
                 git.head_commit(self.repo_root),
             )
@@ -171,7 +200,8 @@ class _Setup:
             )
 
 
-def _tools(app: Application) -> list[str]:
+def tools_for(app: Application) -> list[str]:
+    """Every tool ``app`` needs, as ``name@version``."""
     return [app.runtime, *runtimes.get(app.runtime_name).extra_tools, *app.tools]
 
 

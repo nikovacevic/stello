@@ -106,6 +106,7 @@ def world(tmp_path_factory):
         )
 
     stello.origin = origin
+    stello.home = home / ".stello"
     install = stello("install", "demo", str(origin))
     # One app failing is reported, and doesn't stop the others being prepared.
     assert install.returncode == 1
@@ -154,3 +155,35 @@ def test_running_without_preparing_first(world):
 def test_arguments_reach_the_app(world):
     result = world("run", "demo/node22", "--set", "port=4000")
     assert result.stdout.strip().endswith("3600000 --port 4000")
+
+
+def test_check(world):
+    result = world("check", str(world.origin))
+    assert result.returncode == 1
+    ready = result.stdout.splitlines()
+    assert ready == [f"{app}: OK" for app in ("project", "requirements", "inline", "command", "tool", "node22", "node24")]
+    assert result.stderr.count("Problem:") == 1 and "Problem: broken:" in result.stderr
+
+    (world.origin / "node24" / "package-lock.json").unlink()
+    subprocess.run(["git", "-c", "user.name=T", "-c", "user.email=t@example.com", "commit", "-qam", "y"], cwd=world.origin, check=True)
+    assert "Problem: node24: Application 'node24' has a package.json but no" in world("check", str(world.origin)).stderr
+
+
+def test_clean_keeps_what_apps_use(world):
+    """Last, because it removes the projects the other tests use."""
+    assert world("clean").returncode == 0
+    for app in ("project", "requirements", "inline", "tool", "node22"):
+        result = world("run", f"demo/{app}", offline=True)
+        assert result.returncode == 0, result.stderr
+
+    # Without a network the cached packages can't be fetched again, so they must survive.
+    result = world("clean", offline=True)
+    assert result.returncode == 0 and "kept the downloaded Python packages" in result.stderr
+    assert world("run", "demo/requirements", offline=True).returncode == 0
+
+    for project in ("demo", "later"):
+        world("remove", project, "--yes")
+    removed = world("clean").stdout
+    for tool in ("python@3.12.", "python@3.13.", "node@22.", "node@24.", "pandoc@3.", "uv@"):
+        assert f"Removed {tool}" in removed
+    assert not (world.home / "tools" / "mise").exists()

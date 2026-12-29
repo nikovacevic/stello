@@ -1,6 +1,6 @@
 # Proposal: managed runtimes and dependencies
 
-**Status:** proposed, 2026-12-28. Phases 0, 1, and 2 are built. What they decided is
+**Status:** proposed, 2026-12-28. Phases 0 to 3 are built. What they decided is
 in `product.md` and `AGENTS.md`; this file remains the plan for the later phases.
 
 ## Summary
@@ -185,15 +185,19 @@ command exits non-zero. Other apps are unaffected. The next `run` tries again.
 packages or build, stello leaves that app until it next starts. A `run` that would do so is refused, and
 names the apps to stop first.
 
+**What `clean` does.** It removes tools no installed app declares, old versions of mise, and every cache.
+Apps with a `requirements.txt` or inline metadata run from uv's cache, so clean downloads their packages
+again before discarding the old cache, and keeps the old one if that fails.
+
 **What `check` does.** It copies the committed files to a temporary directory, validates the manifest,
 and prepares every app there. It catches uncommitted files, missing lockfiles, unknown tools, and
 failing builds. It doesn't start apps, since stello can't know when a server or an interactive app has
-succeeded. It also can't catch a program that happens to be on the author's machine but isn't declared.
+succeeded. It reports a `run` file that isn't committed, but can't tell whether an imported one is
+missing. It also can't catch a program that happens to be on the author's machine but isn't declared.
 
 ## Code changes for later phases
 
 - **`runtimes/`:** a module for Go.
-- **`cli.py`:** `check` and `clean`.
 
 ## Risks
 
@@ -253,11 +257,11 @@ CI runs `tests/test_live.py` on Linux and macOS, each on Intel and ARM.
 | **0. Groundwork** | Process groups, launch descriptions, warnings for skipped projects | Built |
 | **1. New format and mise** | The new manifest for Python and Node, `tools`, and preparing on `run` | A machine with only git and stello runs a Python app, two Node versions, and an app that needs pandoc, on macOS and Linux. Hostile config has no effect. The control panels work in the new format. |
 | **2. Preparing early** | Prepare on `install` and `update`, locks, and progress in the control panels | Built |
-| **3. Authors and upkeep** | `check` and `clean` | `check` catches an uncommitted file and a missing lockfile, and `clean` keeps only what installed apps use |
+| **3. Authors and upkeep** | `check` and `clean` | Built |
 | **4. Go** | Add the Go module | A Go app runs on a machine without Go, with little change outside its own module |
 
-Before phase 3, try a work laptop behind a corporate proxy. If mise can't be made to work there, revisit
-this design.
+A corporate network is still untested; the steps are in [todo.md](todo.md). If mise can't be made to
+work on one, revisit this design.
 
 ## Alternatives considered
 

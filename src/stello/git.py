@@ -100,6 +100,37 @@ def head_commit(repo: Path) -> str:
     return result.stdout.strip()
 
 
+def top_level(path: Path) -> Path:
+    """The root of the repository that contains ``path``."""
+    result = _git("-C", str(path), "rev-parse", "--show-toplevel")
+    if result.returncode != 0:
+        raise GitError(f"{path} isn't in a git repository.")
+    return Path(result.stdout.strip())
+
+
+def uncommitted(repo: Path) -> list[str]:
+    """Files that differ from the last commit, including new ones that aren't ignored."""
+    # NUL-separated, so unusual file names aren't quoted.
+    result = _git("-C", str(repo), "status", "--porcelain", "-z", "--no-renames")
+    if result.returncode != 0:
+        raise GitError(f"git status failed for {repo}.\n{result.stderr.strip()}")
+    return [entry[3:] for entry in result.stdout.split("\0") if entry]
+
+
+def copy_head(repo: Path, dest: Path) -> None:
+    """Copy ``repo`` as of its last commit, and nothing uncommitted, to ``dest``."""
+    has_commit = _git("-C", str(repo), "rev-parse", "--verify", "--quiet", "HEAD")
+    if has_commit.returncode != 0:
+        raise GitError(f"{repo} has no commits yet.")
+    for args in (
+        ["clone", "--quiet", "--no-checkout", str(repo), str(dest)],
+        ["-C", str(dest), "checkout", "--quiet", "--detach", has_commit.stdout.strip()],
+    ):
+        result = _git(*args)
+        if result.returncode != 0:
+            raise GitError(f"Could not copy {repo}.\n{result.stderr.strip()}")
+
+
 def checkout_ref(repo: Path, ref: str) -> None:
     """Switch ``repo`` to ``ref``, discarding local drift.
 

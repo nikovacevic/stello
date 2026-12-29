@@ -112,3 +112,11 @@ def test_unsupported_platform(monkeypatch):
     monkeypatch.setattr(mise.platform, "system", lambda: "Plan9")
     with pytest.raises(ToolError, match="Plan9"):
         mise._platform()
+
+
+def test_prune_removes_old_versions_of_mise(tmp_path, monkeypatch):
+    monkeypatch.setenv(paths.HOME_ENV_VAR, str(tmp_path))
+    old = tmp_path / "tools" / "mise" / "2020.1.1"
+    old.mkdir(parents=True)
+    assert mise.prune([]) == []
+    assert not old.exists()
