@@ -37,7 +37,7 @@ For the **manual** flow you also need an API token from the relevant index
 
 Pushing a `v*` tag triggers [`.github/workflows/release.yml`](.github/workflows/release.yml),
 which builds on clean runners and publishes the wheel/sdist to PyPI over OIDC, builds the
-standalone binaries, and attaches them (plus `SHA256SUMS`) to the GitHub Release. Nothing is
+standalone builds (one `.tar.gz` per platform), and attaches them (plus `SHA256SUMS`) to the GitHub Release. Nothing is
 published until every build has passed its smoke test. If a job fails or never gets a runner, use
 *Re-run failed jobs*.
 
@@ -120,15 +120,19 @@ curl -LsSf https://raw.githubusercontent.com/nikovacevic/stello/main/install.sh 
 ~/.stello/bin/stello --version   # should match the tag, e.g. 0.2.0
 ```
 
+`install.sh` is served from `main`, so a change to the names or layout of the release files breaks
+installing until a release has them. Tag one right after merging such a change. Releases up to 0.2.0
+were single files, which the script can no longer install.
+
 Pin a specific version if `latest` hasn't propagated yet, and use a throwaway install root
 to avoid disturbing your own:
 
 ```bash
-STELLO_HOME=$(mktemp -d) sh -c 'curl -LsSf https://raw.githubusercontent.com/nikovacevic/stello/main/install.sh | sh -s -- --version 0.2.0'
+STELLO_HOME=$(mktemp -d) sh -c 'curl -LsSf https://raw.githubusercontent.com/nikovacevic/stello/main/install.sh | sh -s -- --version 0.3.0'
 ```
 
 Also confirm the project page shows the new version (<https://pypi.org/project/stello/>) and
-that the GitHub Release has the three binaries plus `SHA256SUMS` attached.
+that the GitHub Release has the three `.tar.gz` archives plus `SHA256SUMS` attached.
 
 ## Troubleshooting
 

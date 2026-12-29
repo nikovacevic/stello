@@ -1,10 +1,13 @@
-# PyInstaller spec for the standalone `stello` binary.
+# PyInstaller spec for the standalone build of `stello`.
 #
 # Build (from the repo root):
 #     uv run --group build pyinstaller packaging/stello.spec \
 #         --distpath dist/bin --workpath build/pyinstaller --noconfirm
 #
-# Produces a single self-contained executable at dist/bin/stello (stello.exe on Windows).
+# Produces a folder, dist/bin/stello/, holding the `stello` executable (stello.exe on Windows)
+# and the libraries it needs. A single file would be simpler to ship, but it unpacks itself on
+# every run, and macOS then scans the unpacked libraries as if new: 3 seconds per command.
+#
 # copy_metadata('stello') bundles the package's .dist-info so importlib.metadata — and thus
 # `stello --version` — resolves to the real version instead of the 0.0.0 fallback.
 
@@ -36,9 +39,8 @@ pyz = PYZ(a.pure)
 exe = EXE(
     pyz,
     a.scripts,
-    a.binaries,
-    a.datas,
     [],
+    exclude_binaries=True,  # they go in the folder, below
     name="stello",
     debug=False,
     bootloader_ignore_signals=False,
@@ -51,3 +53,5 @@ exe = EXE(
     codesign_identity=None,
     entitlements_file=None,
 )
+
+coll = COLLECT(exe, a.binaries, a.datas, name="stello", strip=False, upx=False)

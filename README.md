@@ -252,7 +252,7 @@ Everything is kept in `~/.stello`. Set `STELLO_HOME` to use another folder.
 | `projects/` | One git clone per project |
 | `tools/` | mise and the tools it installed |
 | `cache/` | Downloaded packages |
-| `bin/` | Stello itself, if you used the install script |
+| `bin/`, `lib/` | Stello itself, if you used the install script |
 
 ## Commands
 

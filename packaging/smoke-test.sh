@@ -1,8 +1,8 @@
 #!/bin/sh
-# Checks that a standalone binary works as users will use it: it clones a project over HTTPS,
+# Checks that a standalone build works as users will use it: it clones a project over HTTPS,
 # then sets up and runs an app. Everything it creates is temporary.
 #
-#   sh packaging/smoke-test.sh dist/bin/stello
+#   sh packaging/smoke-test.sh dist/bin/stello/stello
 
 set -eu
 

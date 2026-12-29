@@ -1,12 +1,13 @@
 #!/bin/sh
-# stello installer — downloads the standalone binary for this platform, verifies it, and
+# stello installer — downloads the standalone build for this platform, verifies it, and
 # puts it on your PATH. No Python, uv, or git required to install.
 #
 #   curl -LsSf https://raw.githubusercontent.com/nikovacevic/stello/main/install.sh | sh
 #
 # Options (env vars, or flags after `-s --`):
 #   STELLO_VERSION=0.1.0   install a specific version instead of the latest release
-#   STELLO_HOME=~/.stello  install root (binary goes in $STELLO_HOME/bin)
+#   STELLO_HOME=~/.stello  install root (files go in $STELLO_HOME/lib, a link in $STELLO_HOME/bin)
+#   STELLO_DOWNLOAD_URL    fetch from here instead of GitHub (for testing a build)
 #   --version X.Y.Z        same as STELLO_VERSION
 #   --no-modify-path       don't touch shell profiles
 
@@ -46,14 +47,14 @@ detect_asset() {
 	case "$os" in
 	Darwin)
 		case "$arch" in
-		arm64 | aarch64) echo "stello-macos-arm64" ;;
-		x86_64) echo "stello-macos-x86_64" ;;
+		arm64 | aarch64) echo "stello-macos-arm64.tar.gz" ;;
+		x86_64) echo "stello-macos-x86_64.tar.gz" ;;
 		*) err "unsupported macOS architecture: $arch" ;;
 		esac
 		;;
 	Linux)
 		case "$arch" in
-		x86_64 | amd64) echo "stello-linux-x86_64" ;;
+		x86_64 | amd64) echo "stello-linux-x86_64.tar.gz" ;;
 		*) err "unsupported Linux architecture: $arch (only x86_64 is published today)" ;;
 		esac
 		;;
@@ -86,7 +87,9 @@ sha256_of() { # file
 
 # --- resolve URLs ----------------------------------------------------------------------
 ASSET="$(detect_asset)"
-if [ -n "$VERSION" ]; then
+if [ -n "${STELLO_DOWNLOAD_URL:-}" ]; then
+	base="$STELLO_DOWNLOAD_URL"
+elif [ -n "$VERSION" ]; then
 	base="https://github.com/$REPO/releases/download/v${VERSION#v}"
 else
 	base="https://github.com/$REPO/releases/latest/download"
@@ -94,11 +97,13 @@ fi
 
 # --- download + verify -----------------------------------------------------------------
 tmp="$(mktemp -d)"
-trap 'rm -rf "$tmp"' EXIT INT TERM
+unfinished="" # a new install that isn't in use yet
+trap 'rm -rf "$tmp" ${unfinished:+"$unfinished"}' EXIT
+trap 'exit 1' INT TERM
 
 info "Downloading $ASSET (${VERSION:-latest})..."
-download "$base/$ASSET" "$tmp/$ASSET"
-download "$base/SHA256SUMS" "$tmp/SHA256SUMS"
+download "$base/$ASSET" "$tmp/$ASSET" || err "could not download $base/$ASSET"
+download "$base/SHA256SUMS" "$tmp/SHA256SUMS" || err "could not download $base/SHA256SUMS"
 
 expected="$(awk -v a="$ASSET" '$2 == a {print $1}' "$tmp/SHA256SUMS")"
 [ -n "$expected" ] || err "no checksum for $ASSET in SHA256SUMS"
@@ -108,10 +113,32 @@ actual="$(sha256_of "$tmp/$ASSET")"
 # --- install ---------------------------------------------------------------------------
 home="${STELLO_HOME:-$HOME/.stello}"
 bin_dir="$home/bin"
-mkdir -p "$bin_dir"
-install -m 0755 "$tmp/$ASSET" "$bin_dir/$BIN_NAME" 2>/dev/null ||
-	{ cp "$tmp/$ASSET" "$bin_dir/$BIN_NAME" && chmod 0755 "$bin_dir/$BIN_NAME"; }
-info "Installed $BIN_NAME to $bin_dir/$BIN_NAME"
+lib_dir="$home/lib"
+mkdir -p "$bin_dir" "$lib_dir"
+
+# Each install gets its own folder, so one that's running is never changed underneath.
+new="$(mktemp -d "$lib_dir/stello-XXXXXX")"
+unfinished="$new"
+chmod 0755 "$new"
+tar -xzf "$tmp/$ASSET" -C "$new"
+
+# Check that it works before switching to it. The first run is also slow on macOS, which scans
+# the new files, so this gets that out of the way.
+info "Checking that it runs..."
+installed="$("$new/stello/$BIN_NAME" --version)" || err "the downloaded $BIN_NAME doesn't run on this machine"
+
+# Renaming a link over the old one leaves no moment without a working command.
+previous="$(readlink "$bin_dir/$BIN_NAME" 2>/dev/null || true)"
+ln -sf "../lib/${new##*/}/stello/$BIN_NAME" "$bin_dir/.$BIN_NAME-new"
+mv -f "$bin_dir/.$BIN_NAME-new" "$bin_dir/$BIN_NAME"
+unfinished=""
+info "Installed $installed to $bin_dir/$BIN_NAME"
+
+# Keep the version just replaced, in case it's still running. Remove any older ones.
+for old in "$lib_dir"/stello-*; do
+	case "$previous" in "../lib/${old##*/}/"*) continue ;; esac
+	[ "$old" = "$new" ] || rm -rf "$old"
+done
 
 # --- PATH --------------------------------------------------------------------------------
 on_path=0
