@@ -15,6 +15,7 @@ import subprocess
 from pathlib import Path
 
 from stello.errors import GitError, RefNotFoundError
+from stello.launch import inherited_env
 
 GIT = "git"
 
@@ -35,6 +36,7 @@ def _git(
         return subprocess.run(
             [GIT, *args],
             cwd=cwd,
+            env=inherited_env(),
             capture_output=capture,
             text=True,
             check=False,

@@ -4,10 +4,23 @@ name: Release
 # tag is the single source of truth. Two tracks run off it:
 #   - PyPI:    build-dist -> pypi        (wheel + sdist, published over OIDC)
 #   - Binaries: binaries  -> github-release (standalone executables + checksums)
+# Neither publishes until everything has been built and tested.
+#
+# Run by hand, or on a pull request that changes how releases are made, it is a trial: it
+# builds and tests everything but publishes nothing.
 on:
   push:
     tags:
       - "v*"
+  workflow_dispatch:
+  pull_request:
+    paths:
+      - .github/workflows/release.yml
+      - install.sh
+      - packaging/**
+
+permissions:
+  contents: read
 
 jobs:
   # --- PyPI track ---------------------------------------------------------------------
@@ -37,7 +50,9 @@ jobs:
           path: dist/
 
   pypi:
-    needs: build-dist
+    # A version can't be uploaded to PyPI twice, so wait for the binaries too.
+    needs: [build-dist, binaries]
+    if: github.event_name == 'push'
     runs-on: ubuntu-latest
     environment: pypi
     permissions:
@@ -81,7 +96,7 @@ jobs:
         run: mv dist/bin/stello "dist/bin/${{ matrix.asset }}"
 
       - name: Smoke test
-        run: "dist/bin/${{ matrix.asset }} --version"
+        run: sh packaging/smoke-test.sh "dist/bin/${{ matrix.asset }}"
 
       - uses: actions/upload-artifact@v7
         with:
@@ -89,7 +104,8 @@ jobs:
           path: dist/bin/${{ matrix.asset }}
 
   github-release:
-    needs: binaries
+    needs: [build-dist, binaries]
+    if: github.event_name == 'push'
     runs-on: ubuntu-latest
     permissions:
       contents: write # create the GitHub Release and upload assets
