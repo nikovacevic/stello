@@ -14,14 +14,14 @@ jobs:
   build-dist:
     runs-on: ubuntu-latest
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v7
         with:
           # hatch-vcs needs the tag and full history to compute the version.
           fetch-depth: 0
           fetch-tags: true
 
       - name: Install uv
-        uses: astral-sh/setup-uv@v6
+        uses: astral-sh/setup-uv@v10.4.2
 
       - name: Build sdist and wheel
         run: uv build
@@ -31,7 +31,7 @@ jobs:
           uvx --from twine twine check dist/*
           ls -l dist/
 
-      - uses: actions/upload-artifact@v4
+      - uses: actions/upload-artifact@v7
         with:
           name: dist
           path: dist/
@@ -43,7 +43,7 @@ jobs:
     permissions:
       id-token: write # OIDC token for PyPI Trusted Publishing — no API token needed
     steps:
-      - uses: actions/download-artifact@v4
+      - uses: actions/download-artifact@v8
         with:
           name: dist
           path: dist/
@@ -65,14 +65,14 @@ jobs:
             asset: stello-linux-x86_64
     runs-on: ${{ matrix.os }}
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v7
         with:
           # hatch-vcs needs the tag so the frozen binary reports the right version.
           fetch-depth: 0
           fetch-tags: true
 
       - name: Install uv
-        uses: astral-sh/setup-uv@v6
+        uses: astral-sh/setup-uv@v10.4.2
 
       - name: Build standalone binary
         run: uv run --group build pyinstaller packaging/stello.spec --distpath dist/bin --workpath build/pyinstaller --noconfirm
@@ -83,7 +83,7 @@ jobs:
       - name: Smoke test
         run: "dist/bin/${{ matrix.asset }} --version"
 
-      - uses: actions/upload-artifact@v4
+      - uses: actions/upload-artifact@v7
         with:
           name: ${{ matrix.asset }}
           path: dist/bin/${{ matrix.asset }}
@@ -95,7 +95,7 @@ jobs:
       contents: write # create the GitHub Release and upload assets
     steps:
       - name: Collect binaries
-        uses: actions/download-artifact@v4
+        uses: actions/download-artifact@v8
         with:
           pattern: stello-*
           path: dist
@@ -106,7 +106,7 @@ jobs:
         run: sha256sum stello-* > SHA256SUMS
 
       - name: Create GitHub Release
-        uses: softprops/action-gh-release@v2
+        uses: softprops/action-gh-release@v3
         with:
           files: |
             dist/stello-*
