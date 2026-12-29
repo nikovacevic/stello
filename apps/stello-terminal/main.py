@@ -14,8 +14,8 @@ and streams its output into the log panel, composing its args from the on-screen
 It also manages projects, mirroring the ``stello`` CLI: ``u`` updates the highlighted project
 (fetch, then advance its current ref), ``i`` opens a dialog to install a new project from a
 remote URL (with an optional ref), ``r`` removes the highlighted project (after a confirm), and
-``f`` lists a project's branches and tags so you can switch to one. These git/filesystem calls
-run on worker threads so the UI stays responsive during a fetch, clone, or delete.
+``f`` lists a project's branches and tags so you can switch to one. Installs and updates run as
+``stello`` child processes whose progress streams into the log panel.
 
 It receives its own declared args (``--theme``, ``--compact``) from stello, which is how
 stello hands declared args to any application.
@@ -25,6 +25,8 @@ from __future__ import annotations
 
 import argparse
 import shlex
+from collections.abc import Callable
+from functools import partial
 
 from textual import work
 from textual.app import App, ComposeResult
@@ -448,28 +450,45 @@ class StelloTUI(App):
         if not name:
             self._notify("No project highlighted to update.")
             return
-        self._notify(f"Updating {name!r} …")
-        self.query_one("#output", Log).write_line(f"· updating {name!r} …")
-        self._run_update(name, None)
+        self._confirm_update(name, None)
+
+    def _confirm_update(self, name: str, ref: str | None) -> None:
+        """Start an update, first asking if it would change files under running apps."""
+        running = core.running_apps(name)
+        if not running:
+            self._start_update(name, ref)
+            return
+        self.push_screen(
+            ConfirmScreen(
+                f"Updating {name!r} changes files that running apps are using, so you'll need to "
+                f"restart them. Running: {', '.join(running)}.",
+                confirm_label="Update anyway",
+            ),
+            lambda ok: self._start_update(name, ref) if ok else None,
+        )
+
+    def _start_update(self, name: str, ref: str | None) -> None:
+        action = f"switching {name!r} to {ref}" if ref else f"updating {name!r}"
+        self._follow(name, action, partial(core.launch_update, name, ref))
 
     @work(thread=True)
-    def _run_update(self, name: str, ref: str | None) -> None:
-        """Run the (blocking) git fetch/checkout off the UI thread."""
-        try:
-            core.update_project(name, ref=ref)
-            self.call_from_thread(self._on_update_done, name, None)
-        except Exception as exc:  # surface git/manifest failures without crashing the TUI
-            self.call_from_thread(self._on_update_done, name, str(exc))
+    def _follow(self, name: str, action: str, launch: Callable[[], core.LaunchedProcess]) -> None:
+        """Run an install or update off the UI thread, streaming its progress into the log."""
+        self.call_from_thread(self._announce, action)
+        proc = launch()
+        self.call_from_thread(self._supervised.append, proc)
+        code = proc.wait()
+        self.call_from_thread(self._on_followed, name, action, code)
 
-    def _on_update_done(self, name: str, error: str | None) -> None:
-        output = self.query_one("#output", Log)
-        if error:
-            output.write_line(f"  ! update failed: {error}")
-            self._notify(f"Update failed: {error}")
-            return
-        current = core.current_ref(name)
-        output.write_line(f"  updated {name!r} ({current})")
-        self._notify(f"Updated {name!r} ({current}).")
+    def _announce(self, action: str) -> None:
+        self._notify(f"{action[0].upper()}{action[1:]} …")
+        self.query_one("#output", Log).write_line(f"· {action} …")
+
+    def _on_followed(self, name: str, action: str, code: int) -> None:
+        self._stream_logs()  # the last lines, which explain any failure
+        outcome = "done" if code == 0 else "finished with problems; see the log"
+        self._notify(f"{action[0].upper()}{action[1:]}: {outcome}.")
+        # Even after a failure, since the project may be there with only some apps set up.
         self._refresh_projects(select=name)
 
     # --- install ----------------------------------------------------------
@@ -482,30 +501,8 @@ class StelloTUI(App):
         if not result:
             return
         name, url, ref = result
-        self._notify(f"Installing {name!r} …")
-        at_ref = f" at {ref}" if ref else ""
-        self.query_one("#output", Log).write_line(f"· installing {name!r} from {url}{at_ref} …")
-        self._run_install(name, url, ref)
-
-    @work(thread=True)
-    def _run_install(self, name: str, url: str, ref: str | None) -> None:
-        """Run the (blocking) clone/checkout off the UI thread."""
-        try:
-            core.add_project(name, url, ref=ref)
-            self.call_from_thread(self._on_install_done, name, None)
-        except Exception as exc:  # bad name/url/ref — core cleans up a partial checkout
-            self.call_from_thread(self._on_install_done, name, str(exc))
-
-    def _on_install_done(self, name: str, error: str | None) -> None:
-        output = self.query_one("#output", Log)
-        if error:
-            output.write_line(f"  ! install failed: {error}")
-            self._notify(f"Install failed: {error}")
-            return
-        current = core.current_ref(name)
-        output.write_line(f"  installed {name!r} ({current})")
-        self._notify(f"Installed {name!r} ({current}).")
-        self._refresh_projects(select=name)
+        action = f"installing {name!r} from {url}" + (f" at {ref}" if ref else "")
+        self._follow(name, action, partial(core.launch_install, name, url, ref))
 
     # --- remove -----------------------------------------------------------
 
@@ -563,9 +560,7 @@ class StelloTUI(App):
         if ref == core.current_ref(name):
             self._notify(f"Already on {ref}.")
             return
-        self._notify(f"Switching {name!r} to {ref} …")
-        self.query_one("#output", Log).write_line(f"· switching {name!r} to {ref} …")
-        self._run_update(name, ref)
+        self._confirm_update(name, ref)
 
     def _run_selected(self) -> None:
         if self.selected is None or self.current_project is None:

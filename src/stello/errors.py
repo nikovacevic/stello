@@ -49,6 +49,10 @@ class DependencyError(StelloError):
     """An application's files or declared dependencies are missing or unsupported."""
 
 
+class AppRunningError(StelloError):
+    """Setting up an application would replace files that a running one is using."""
+
+
 class PrepareError(StelloError):
     """Installing an application's packages, or building it, failed."""
 

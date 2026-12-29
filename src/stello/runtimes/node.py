@@ -2,7 +2,10 @@
 
 from __future__ import annotations
 
+from pathlib import Path
+
 from stello.errors import DependencyError
+from stello.models import Application
 from stello.runtimes import Context, PackageInstall
 
 LOCKFILE = "package-lock.json"
@@ -16,6 +19,9 @@ class Node:
             "npm_config_cache": str(ctx.cache / "npm"),
             "npm_config_update_notifier": "false",
         }
+
+    def package_dir(self, app: Application, directory: Path, repo_root: Path) -> Path:
+        return (directory / (app.dependencies or LOCKFILE)).resolve().parent
 
     def install(self, ctx: Context) -> PackageInstall | None:
         declared = ctx.app.dependencies
@@ -39,6 +45,9 @@ class Node:
             inputs=[package, lockfile],
             output=lockfile.with_name("node_modules"),
         )
+
+    def warm_up(self, ctx: Context) -> list[str] | None:
+        return None
 
     def command(self, ctx: Context, argv: list[str]) -> list[str]:
         return argv

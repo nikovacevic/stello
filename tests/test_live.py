@@ -28,7 +28,13 @@ applications:
   - {name: tool, dir: ./tool, runtime: python@3.12, tools: [pandoc@3], run: python main.py}
   - {name: node22, dir: ./node22, runtime: node@22, build: npm run build, run: npm start --silent --, args: [{name: port, type: int, default: 3000}]}
   - {name: node24, dir: ./node24, runtime: node@24, run: node index.js}
+  - {name: broken, dir: ./broken, runtime: python@3.12, dependencies: ./requirements.txt, run: python main.py}
 """
+# A proxy that refuses every connection.
+OFFLINE = {
+    name: "http://127.0.0.1:9"
+    for name in ("HTTP_PROXY", "HTTPS_PROXY", "ALL_PROXY", "http_proxy", "https_proxy", "all_proxy")
+}
 PRINT_VERSION = "import cowsay, sys; print(sys.version.split()[0])\n"
 FILES = {
     "stello.yaml": MANIFEST,
@@ -38,6 +44,7 @@ FILES = {
     "requirements/requirements.txt": "cowsay==6.1\n",
     "requirements/main.py": PRINT_VERSION,
     "inline/main.py": '# /// script\n# dependencies = ["cowsay"]\n# ///\n' + PRINT_VERSION,
+    "broken/requirements.txt": "this-package-does-not-exist-anywhere\n",
     "tool/main.py": (
         "import subprocess\n"
         "print(subprocess.run(['pandoc'], input='# hi', text=True, capture_output=True).stdout)\n"
@@ -90,12 +97,19 @@ def world(tmp_path_factory):
     for args in (["init", "-q"], ["add", "-A"], ["-c", "user.name=T", "-c", "user.email=t@example.com", "commit", "-qm", "x"]):
         subprocess.run(["git", *args], cwd=origin, env=env, check=True)
 
-    def stello(*args):
+    def stello(*args, offline=False):
         return subprocess.run(
-            [sys.executable, "-m", "stello.cli", *args], env=env, capture_output=True, text=True
+            [sys.executable, "-m", "stello.cli", *args],
+            env={**env, **OFFLINE} if offline else env,
+            capture_output=True,
+            text=True,
         )
 
-    assert stello("install", "demo", str(origin)).returncode == 0
+    stello.origin = origin
+    install = stello("install", "demo", str(origin))
+    # One app failing is reported, and doesn't stop the others being prepared.
+    assert install.returncode == 1
+    assert install.stderr.count("isn't ready") == 1 and "demo/broken isn't ready" in install.stderr
     yield stello
     assert not (base / "PWNED").exists(), "mise read config from outside stello"
 
@@ -113,14 +127,28 @@ def world(tmp_path_factory):
     ],
 )
 def test_app_runs(world, app, expected):
-    first = world("run", f"demo/{app}")
+    """Every app starts with the network cut off, because installing the project prepared it."""
+    assert "prepared:     yes" in world("describe", f"demo/{app}").stdout
+    first = world("run", f"demo/{app}", offline=True)
     assert first.returncode == 0, first.stderr
     # Starting with the app's own output also shows that setup progress stays off stdout.
     assert first.stdout.startswith(expected)
 
-    second = world("run", f"demo/{app}")
-    assert second.stdout == first.stdout
-    assert "Installing" not in second.stderr and "Building" not in second.stderr
+    assert "Installing" not in first.stderr and "Building" not in first.stderr
+    assert "Downloading" not in first.stderr
+
+
+def test_broken_app_is_not_prepared(world):
+    assert "prepared:     no" in world("describe", "demo/broken").stdout
+
+
+def test_running_without_preparing_first(world):
+    assert world("install", "later", str(world.origin), "--no-prepare").returncode == 0
+    assert "prepared:     no" in world("describe", "later/node22").stdout
+    for app in ("node22", "project", "requirements"):
+        result = world("run", f"later/{app}")
+        assert result.returncode == 0, result.stderr
+        assert "prepared:     yes" in world("describe", f"later/{app}").stdout
 
 
 def test_arguments_reach_the_app(world):

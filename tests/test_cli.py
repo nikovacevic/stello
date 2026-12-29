@@ -4,7 +4,9 @@ from typer.testing import CliRunner
 from stello import cli, core, paths
 from stello.errors import (
     ApplicationNotFoundError,
+    AppRunningError,
     ArgumentError,
+    PrepareError,
     ProjectExistsError,
     ProjectNotFoundError,
     StelloError,
@@ -49,6 +51,14 @@ applications:
 @pytest.fixture(autouse=True)
 def home(tmp_path, monkeypatch):
     monkeypatch.setenv(paths.HOME_ENV_VAR, str(tmp_path / "home"))
+
+
+@pytest.fixture(autouse=True)
+def prepared(monkeypatch):
+    """Names of the apps prepared so far, instead of really preparing them."""
+    names = []
+    monkeypatch.setattr(core.prepare, "prepare", lambda path, app, report: names.append(app.name))
+    return names
 
 
 def test_install_and_lists(make_origin):
@@ -109,12 +119,12 @@ def test_apps_does_not_claim_nothing_is_installed_when_all_are_skipped(make_orig
 def test_run_prepares_and_starts_the_app(make_origin, monkeypatch):
     captured = {}
 
-    def fake_prepare(repo_root, app, args, report):
+    def fake_start(repo_root, app, args, report):
         report("Setting up...")
         captured.update(repo_root=repo_root, app=app.name, args=args)
         return Launch(["fake"])
 
-    monkeypatch.setattr(core.prepare, "prepare", fake_prepare)
+    monkeypatch.setattr(core.prepare, "start", fake_start)
     monkeypatch.setattr(Launch, "replace_process", lambda self: 7)
     runner.invoke(cli.app, ["install", "model", str(make_origin(manifest=APP_MANIFEST))])
 
@@ -240,6 +250,7 @@ def test_describe_app(make_origin):
     assert "dir:          ./app\n" in result.output
     assert "runtime:      python@3.12\n" in result.output
     assert "run:          python main.py\n" in result.output
+    assert "prepared:     no\n" in result.output
     assert "tools:" not in result.output  # unset fields are left out
     assert "name (string, default: world) — Who to greet." in result.output
     assert "loud (bool, default: false) — (no description)" in result.output
@@ -305,3 +316,50 @@ def test_run_cli_reports_stello_error(monkeypatch, capsys):
         cli.run_cli()
     assert exc_info.value.code == 1
     assert "something broke" in capsys.readouterr().err
+
+
+def test_install_and_update_prepare_apps(make_origin, prepared):
+    origin = str(make_origin(manifest=APP_MANIFEST))
+    assert "Preparing model/hello..." in runner.invoke(cli.app, ["install", "model", origin]).stderr
+    assert prepared == ["hello"]
+    runner.invoke(cli.app, ["update", "model"])
+    runner.invoke(cli.app, ["update", "--all"])
+    assert prepared == ["hello"] * 3
+
+
+def test_no_prepare(make_origin, prepared):
+    origin = str(make_origin(manifest=APP_MANIFEST))
+    for args in (["install", "model", origin], ["update", "model"], ["update", "--all"]):
+        assert runner.invoke(cli.app, [*args, "--no-prepare"]).exit_code == 0
+    assert prepared == []
+
+
+def test_install_names_the_app_that_failed(make_origin, monkeypatch):
+    def fail(path, app, report):
+        raise PrepareError("npm said no")
+
+    monkeypatch.setattr(core.prepare, "prepare", fail)
+    result = runner.invoke(cli.app, ["install", "model", str(make_origin(manifest=APP_MANIFEST))])
+    assert result.exit_code == 1
+    assert "model/hello isn't ready: npm said no" in result.stderr
+    assert core.list_projects()[0].name == "model"  # installed all the same
+
+
+def test_install_with_an_unusable_manifest_says_so(make_origin):
+    result = runner.invoke(cli.app, ["install", "model", str(make_origin(manifest="nope: 1"))])
+    assert result.exit_code == 1
+    assert "the applications in 'model' can't be used" in result.stderr
+
+
+def test_update_warns_about_running_apps(make_origin, monkeypatch):
+    runner.invoke(cli.app, ["install", "model", str(make_origin(manifest=APP_MANIFEST))])
+
+    def busy(path, app, report):
+        raise AppRunningError("busy")
+
+    monkeypatch.setattr(core.prepare, "prepare", busy)
+    monkeypatch.setattr(core.prepare, "is_running", lambda path, app: True)
+    result = runner.invoke(cli.app, ["update", "model"])
+    assert result.exit_code == 0
+    assert "Restart afterwards: hello." in result.stderr
+    assert "will be set up when it next starts" in result.stderr

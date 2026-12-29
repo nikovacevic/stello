@@ -34,8 +34,8 @@ uv tool install git+https://github.com/nikovacevic/stello.git
 ```
 
 > **You also need [`git`](https://git-scm.com/),** which stello uses to fetch projects. Everything
-> else an app needs — Python, Node, packages, and other tools — stello installs the first time
-> you run it, kept separate from your own setup.
+> else an app needs — Python, Node, packages, and other tools — stello installs along with
+> the project, kept separate from your own setup.
 
 Run `stello` for a list of commands:
 
@@ -51,9 +51,9 @@ stello
 │ --help             Show this message and exit.                                                       │
 ╰──────────────────────────────────────────────────────────────────────────────────────────────────────╯
 ╭─ Commands ───────────────────────────────────────────────────────────────────────────────────────────╮
-│ install   Clone a remote git repo and install it as a new project.                                   │
+│ install   Clone a remote git repo and install it as a new project, ready to run.                     │
 │ remove    Remove an initialized project, deleting its local clone.                                   │
-│ update    Fetch a project (or all projects) and update its checkout.                                 │
+│ update    Fetch a project (or all projects), update its checkout, and set up its applications.       │
 │ run       Run an application, first setting up anything it needs.                                    │
 │ apps      List every application across all projects, as `<project>/<app>`.                          │
 │ projects  List initialized projects and the ref each is on.                                          │
@@ -73,6 +73,10 @@ After `stello` is installed, the first step is to install a project:
 ```bash
 stello install <project> <git_remote_url|local_git_directory> [--ref <branch|tag|commit>]
 ```
+
+This also sets up every app in the project: its language, packages, and build. That runs code from
+the project, so only install projects from people you trust. Add `--no-prepare` to leave the setup
+until you first run each app.
 
 The project simply needs a `stello.yaml` file at its root, which describes one or more applications:
 

@@ -27,7 +27,7 @@ from dataclasses import dataclass, replace
 from pathlib import Path
 
 from stello import git, prepare, projects, run
-from stello.errors import ApplicationNotFoundError, ManifestError
+from stello.errors import ApplicationNotFoundError, AppRunningError, ManifestError, StelloError
 from stello.launch import Launch
 from stello.manifest import find_application, load_manifest
 from stello.models import Application, Manifest
@@ -57,6 +57,14 @@ class AppListing:
 
     apps: list[tuple[str, Application]]
     skipped: list[tuple[str, ManifestError]]
+
+
+@dataclass(frozen=True)
+class PrepareResult:
+    """What came of preparing a project's applications."""
+
+    failed: list[tuple[str, StelloError]]  # application name, and why
+    postponed: list[str]  # running, so left until they next start
 
 
 # --- projects -------------------------------------------------------------
@@ -147,6 +155,39 @@ def find_app(project: str, app_name: str) -> Application:
     return app
 
 
+def prepare_project(project: str, report: Callable[[str], None]) -> PrepareResult:
+    """Set up every application in ``project``, so that starting one is quick.
+
+    One application failing doesn't stop the rest. An unusable manifest raises.
+    """
+    path = projects.require_project(project)
+    result = PrepareResult([], [])
+    for app in load_manifest(path).applications:
+        report(f"Preparing {project}/{app.name}...")
+        try:
+            prepare.prepare(path, app, report)
+        except AppRunningError:
+            result.postponed.append(app.name)
+        except StelloError as exc:
+            result.failed.append((app.name, exc))
+    return result
+
+
+def is_prepared(project: str, app: Application) -> bool:
+    """True if ``app`` can start without any setup."""
+    return prepare.is_prepared(projects.require_project(project), app)
+
+
+def running_apps(project: str) -> list[str]:
+    """Names of ``project``'s running applications, however they were started."""
+    path = projects.require_project(project)
+    try:
+        apps = load_manifest(path).applications
+    except ManifestError:
+        return []
+    return [app.name for app in apps if prepare.is_running(path, app)]
+
+
 #: Set for every running app to its own ``<project>/<app>``.
 APP_ENV_VAR = "STELLO_APP"
 
@@ -161,7 +202,7 @@ def run_app(
     """
     app = find_app(project, app_name)
     args = run.resolve_args(app, overrides)
-    launch = prepare.prepare(projects.project_path(project), app, args, report)
+    launch = prepare.start(projects.project_path(project), app, args, report)
     env = {**launch.env, APP_ENV_VAR: f"{project}/{app_name}"}
     return replace(launch, env=env).replace_process()
 
@@ -333,10 +374,23 @@ def launch_supervised(project: str, app_name: str, overrides: dict[str, str]) ->
     The child is ``stello run``, so preparing the app happens there: the UI isn't blocked, the
     progress shows up in the app's log, and stopping works at any point.
     """
-    command = run_command(project, app_name, overrides)
-    return LaunchedProcess(
-        f"{project} · {app_name}", Launch([sys.executable, "-m", "stello.cli", *command])
-    )
+    return _launch_stello(f"{project} · {app_name}", run_command(project, app_name, overrides))
+
+
+def launch_install(name: str, remote_url: str, ref: str | None = None) -> LaunchedProcess:
+    """Run ``stello install`` as a supervised child, for a UI to show its progress."""
+    options = [] if ref is None else [f"--ref={ref}"]
+    return _launch_stello(f"install {name}", ["install", *options, "--", name, remote_url])
+
+
+def launch_update(name: str, ref: str | None = None) -> LaunchedProcess:
+    """Run ``stello update`` as a supervised child, for a UI to show its progress."""
+    options = [] if ref is None else [f"--ref={ref}"]
+    return _launch_stello(f"update {name}", ["update", *options, "--", name])
+
+
+def _launch_stello(label: str, args: list[str]) -> LaunchedProcess:
+    return LaunchedProcess(label, Launch([sys.executable, "-m", "stello.cli", *args]))
 
 
 # --- updates --------------------------------------------------------------

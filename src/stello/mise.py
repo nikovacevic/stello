@@ -60,6 +60,13 @@ def where(tool: str) -> Path:
     return Path(result.stdout.strip()).resolve()
 
 
+def are_installed(tools: Sequence[str]) -> bool:
+    """True if every one of ``tools`` is already installed. Never downloads anything."""
+    return _executable().exists() and all(
+        _run("where", tool, quiet=True).returncode == 0 for tool in tools
+    )
+
+
 def _home() -> Path:
     # Resolved because mise compares real paths: through a symlink, the ceiling set in _env
     # wouldn't match and mise would go on to search the user's home.
@@ -92,8 +99,9 @@ def _env() -> dict[str, str]:
     return env
 
 
-def _run(*args: str) -> subprocess.CompletedProcess[str]:
-    """Run mise from a neutral directory. Its progress and errors go to stderr as they happen."""
+def _run(*args: str, quiet: bool = False) -> subprocess.CompletedProcess[str]:
+    """Run mise from a neutral directory. Its progress and errors go to stderr as they happen,
+    unless ``quiet``."""
     neutral = _home() / "tools" / "config"
     neutral.mkdir(parents=True, exist_ok=True)
     return subprocess.run(
@@ -102,6 +110,7 @@ def _run(*args: str) -> subprocess.CompletedProcess[str]:
         env=_env(),
         stdin=subprocess.DEVNULL,
         stdout=subprocess.PIPE,
+        stderr=subprocess.DEVNULL if quiet else None,
         text=True,
         check=False,
     )
