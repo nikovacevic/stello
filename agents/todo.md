@@ -3,12 +3,12 @@
 Planned work, not yet started. Move items into the code (and delete them here) as they're done.
 
 - **Improve release and install paths** — the tag-driven release (`release.yml`), PyInstaller
-  binaries for macOS/Linux x64, and `install.sh` are in place. Remaining, additive work:
+  builds for macOS/Linux x64, and `install.sh` are in place. Remaining, additive work:
   - **Windows x86_64 target** — add `windows-latest` to the `binaries` matrix in
-    `release.yml`, producing `stello-windows-x86_64.exe`, and extend the asset detection in
+    `release.yml`, producing `stello-windows-x86_64.zip`, and extend the asset detection in
     `install.sh` (and the new `install.ps1` below).
   - **`install.ps1`** — a PowerShell twin of `install.sh` for Windows (`irm … | iex`): detect
-    arch, download the `.exe` and `SHA256SUMS`, verify, install under `%USERPROFILE%\.stello\bin`,
+    arch, download the `.zip` and `SHA256SUMS`, verify, install under `%USERPROFILE%\.stello`,
     add it to the user PATH, and warn on missing `git`/`uv`.
   - **Homebrew tap** — a `nikovacevic/homebrew-tap` formula so `brew install nikovacevic/tap/stello`
     works; the formula can declare `git` as a dependency. Automate the formula version/sha bump

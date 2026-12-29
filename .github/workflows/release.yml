@@ -3,7 +3,7 @@ name: Release
 # Runs on a version tag (e.g. `v0.1.0`). hatch-vcs derives the version from the tag, so the
 # tag is the single source of truth. Two tracks run off it:
 #   - PyPI:    build-dist -> pypi        (wheel + sdist, published over OIDC)
-#   - Binaries: binaries  -> github-release (standalone executables + checksums)
+#   - Binaries: binaries  -> github-release (standalone archives + checksums)
 # Neither publishes until everything has been built and tested.
 #
 # Run by hand, or on a pull request that changes how releases are made, it is a trial: it
@@ -89,19 +89,32 @@ jobs:
       - name: Install uv
         uses: astral-sh/setup-uv@v10.4.2
 
-      - name: Build standalone binary
+      - name: Build standalone folder
         run: uv run --group build pyinstaller packaging/stello.spec --distpath dist/bin --workpath build/pyinstaller --noconfirm
 
-      - name: Name the asset for its target
-        run: mv dist/bin/stello "dist/bin/${{ matrix.asset }}"
+      # Archived here because upload-artifact drops symlinks and file permissions.
+      - name: Archive it
+        run: |
+          mkdir dist/release
+          tar -czf "dist/release/${{ matrix.asset }}.tar.gz" -C dist/bin stello
+          cd dist/release && shasum -a 256 stello-* > SHA256SUMS
+
+      # Twice, so that upgrading is tested too.
+      - name: Install it with install.sh
+        env:
+          STELLO_HOME: ${{ runner.temp }}/stello-home
+          STELLO_DOWNLOAD_URL: file://${{ github.workspace }}/dist/release
+        run: |
+          sh install.sh --no-modify-path
+          sh install.sh --no-modify-path
 
       - name: Smoke test
-        run: sh packaging/smoke-test.sh "dist/bin/${{ matrix.asset }}"
+        run: sh packaging/smoke-test.sh "${{ runner.temp }}/stello-home/bin/stello"
 
       - uses: actions/upload-artifact@v7
         with:
           name: ${{ matrix.asset }}
-          path: dist/bin/${{ matrix.asset }}
+          path: dist/release/${{ matrix.asset }}.tar.gz
 
   github-release:
     needs: [build-dist, binaries]

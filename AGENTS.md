@@ -25,7 +25,9 @@ each, **applications** (runnable apps declared in `stello.yaml`).
   - `projects/<name>/` — one git repo per project, cloned by `stello install`.
   - `tools/` and `cache/` — mise, what it installs, and downloads. Disposable: deleting them
     costs time, never correctness.
-  - `bin/` — stello itself, when installed by `install.sh`.
+  - `lib/` and `bin/` — stello itself, when installed by `install.sh`: a folder per install, and a
+    link to the current one. Ship a folder, never a single-file binary, which adds 3 seconds to
+    every command on macOS (see `packaging/stello.spec`).
 - **No global state** — stello is stateless. There is no active-project pointer and no
   `config.yaml`; every command names the project it acts on (`<project>/<app>`). The
   directory-layout logic lives in `stello.paths` (home dir, `projects/`, `STELLO_HOME`).
