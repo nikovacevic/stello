@@ -1,4 +1,5 @@
 import subprocess
+import sys
 
 import pytest
 
@@ -171,3 +172,13 @@ def test_git_missing_raises(monkeypatch, tmp_path):
     monkeypatch.setattr(git, "GIT", "git-does-not-exist-xyz")
     with pytest.raises(GitError, match="not installed"):
         git.clone("whatever", tmp_path / "dest")
+
+
+def test_git_does_not_get_the_standalone_binarys_libraries(tmp_path, monkeypatch):
+    fake = tmp_path / "git"
+    fake.write_text('#!/bin/sh\necho "libraries: $LD_LIBRARY_PATH"\n')
+    fake.chmod(0o755)
+    monkeypatch.setattr(git, "GIT", str(fake))
+    monkeypatch.setattr(sys, "frozen", True, raising=False)
+    monkeypatch.setenv("LD_LIBRARY_PATH", "/bundled")
+    assert git._git("version").stdout.strip() == "libraries:"

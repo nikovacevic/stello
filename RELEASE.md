@@ -37,7 +37,13 @@ For the **manual** flow you also need an API token from the relevant index
 
 Pushing a `v*` tag triggers [`.github/workflows/release.yml`](.github/workflows/release.yml),
 which builds on clean runners and publishes the wheel/sdist to PyPI over OIDC, builds the
-standalone binaries, and attaches them (plus `SHA256SUMS`) to the GitHub Release.
+standalone binaries, and attaches them (plus `SHA256SUMS`) to the GitHub Release. Nothing is
+published until every build has passed its smoke test. If a job fails or never gets a runner, use
+*Re-run failed jobs*.
+
+For a trial that publishes nothing, open the **Release** workflow under the repo's *Actions* tab
+and choose *Run workflow*. Pull requests that change the workflow, `packaging/`, or `install.sh` do
+this automatically. A trial can't check that PyPI will accept the upload.
 
 1. Land everything you want in the release on `main` and make sure it's green.
 2. Tag a **clean, committed** commit and push the tag:
