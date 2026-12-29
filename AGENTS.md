@@ -75,8 +75,10 @@ each, **applications** (runnable apps declared in `stello.yaml`).
 - **Running an app** — `stello.prepare` gets the app's tools from `stello.mise`, installs packages
   and builds if anything changed, and returns a `Launch` (command, directory, environment). The
   CLI then *becomes* the app, so signals and exit codes are the app's own. Language specifics live
-  in `stello.runtimes`; adding a language means adding a module there. Stamps recording finished
-  work live in the clone's `.git/stello/`. Each running app gets `STELLO_APP=<project>/<app>`.
+  in `stello.runtimes`; adding a language means adding a module there. `install` and
+  `update` call the same code for every app, so a first run is quick. Stamps recording finished
+  work live in the clone's `.git/stello/`, as do the locks (`stello.locks`): one held during setup,
+  and one each running app holds until it exits, so setup never replaces files under it. Each running app gets `STELLO_APP=<project>/<app>`.
 
 ## Commands
 
@@ -85,17 +87,20 @@ names it, and applications are addressed as `<project>/<app>`.
 
 | Command | Behavior |
 | --- | --- |
-| `stello install <project_name> <remote_git_url> [--ref <ref>]` | Clone the remote into `~/.stello/projects/<project_name>`, checking out its default branch (or `--ref`). |
+| `stello install <project_name> <remote_git_url> [--ref <ref>] [--no-prepare]` | Clone the remote into `~/.stello/projects/<project_name>`, checking out its default branch (or `--ref`), then prepare every app. `--no-prepare` leaves that to the first run. |
 | `stello remove <project_name> [--yes]` | Delete an initialized project's local clone. Prompts for confirmation unless `--yes`/`-y`. |
 | `stello apps` | List every application across all projects, one per line as `<project>/<app>`; skip projects with a bad manifest, warning about each on stderr. |
 | `stello describe <project>` | Print the project's name, description, current ref, and each application's name and description. |
-| `stello describe <project>/<app>` | Print the application's name, description, the project's current ref, `dir`, `runtime`, `run` and other set fields, and its args (name, description, type, default). |
+| `stello describe <project>/<app>` | Print the application's name, description, the project's current ref, `dir`, `runtime`, `run` and other set fields, whether it's prepared, and its args (name, description, type, default). |
 | `stello run <project>/<app> [--set NAME=VALUE ...]` | Look up `<app>` in `<project>`'s `stello.yaml`, install anything it needs, and start it in its `dir`, with declared-arg defaults overridden by `--set`. A ref without exactly one `/` is an error. |
 | `stello projects` | List initialized projects, each annotated with the ref it's on: `<project> [<ref>]`. |
 | `stello refs <project_name>` | List the branches and tags available on the project's remote (`git ls-remote`), marking the current one with `*`. |
 | `stello update <project_name>` | Fetch, then advance the current ref (a tracked branch to its remote tip; a detached pin stays put). |
 | `stello update <project_name> --ref <ref>` | Fetch, then switch the checkout to `<ref>` (a branch, tag, or commit), discarding local drift. |
 | `stello update --all` | Fetch and advance the current ref of every initialized project (no `--ref`). |
+
+Every form of `update` then prepares the project's apps, like `install`, and takes `--no-prepare`. If any
+app can't be prepared, the rest still are, and the command exits non-zero.
 
 The control panels are **ordinary apps, not commands**: run them with `stello run
 stello/terminal` and `stello run stello/dashboard` after `stello install`-ing the stello repo.

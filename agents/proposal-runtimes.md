@@ -1,6 +1,6 @@
 # Proposal: managed runtimes and dependencies
 
-**Status:** proposed, 2026-12-28. Phases 0 and 1 are built. What they decided is
+**Status:** proposed, 2026-12-28. Phases 0, 1, and 2 are built. What they decided is
 in `product.md` and `AGENTS.md`; this file remains the plan for the later phases.
 
 ## Summary
@@ -175,11 +175,15 @@ project and git ignores it.
 
 **When to prepare again.** Stello records a fingerprint of the tool versions and the dependency file. If
 the app has a `build`, the fingerprint also includes that command and the git commit, because a build
-can depend on any file. Python apps without a `build` don't need one, since uv checks their packages on
-every run.
+can depend on any file. Python projects are also checked again for each commit, since they can depend on
+other packages in the repo.
 
 **When preparing fails.** The new code stays in place, stello reports each app that failed, and the
 command exits non-zero. Other apps are unaffected. The next `run` tries again.
+
+**When an app is running.** Each running app holds a lock until it exits. If preparing would replace its
+packages or build, stello leaves that app until it next starts. A `run` that would do so is refused, and
+names the apps to stop first.
 
 **What `check` does.** It copies the committed files to a temporary directory, validates the manifest,
 and prepares every app there. It catches uncommitted files, missing lockfiles, unknown tools, and
@@ -188,10 +192,8 @@ succeeded. It also can't catch a program that happens to be on the author's mach
 
 ## Code changes for later phases
 
-- **`prepare.py`:** prepare every app after `install` and `update`, with a lock per app directory.
-- **`runtimes/`:** a separate install step for Python, so packages can be installed ahead of a run. A
-  module for Go.
-- **`cli.py`:** `check`, `clean`, `--no-prepare`, and prepared status in `describe`.
+- **`runtimes/`:** a module for Go.
+- **`cli.py`:** `check` and `clean`.
 
 ## Risks
 
@@ -207,12 +209,14 @@ succeeded. It also can't catch a program that happens to be on the author's mach
 - **Disk use.** See the measurements below. `clean` matters more than it might seem.
 - **Security.** Apps already run with the user's full access. This adds a new moment: npm install scripts
   and `build` commands run during `install` and `update`, before the user chooses to run anything.
-  Document that installing a project means trusting its authors, and offer `--no-prepare`.
+  The README says that installing a project means trusting its authors, and `--no-prepare` skips it.
 - **Packages that compile.** Some npm packages need a C compiler. Stello should show the original error
   and add a hint.
 - **Updating a running app.** `npm ci` deletes `node_modules` first, which can break an app that is
-  running. Two stello commands could also prepare the same app at once. Use a lock per app directory, and
-  have the control panels warn before updating a project with running apps.
+  running. Locks now prevent that, and stop two commands preparing the same app at once. Two gaps remain.
+  Updating still changes the app's own source files, so stello warns and the control panels ask first. And
+  members of one uv workspace share packages without stello knowing, so they aren't protected from each
+  other.
 
 ## What has been tested
 
@@ -236,6 +240,8 @@ prepared, the Python app started in 0.05 seconds. Ffmpeg takes a further 418 MB.
 Phase 1 repeats most of these as `tests/test_live.py`, plus inline metadata. The control panels and the
 standalone binary were also tried by hand with Python and Node servers.
 
+For phase 2, `tests/test_live.py` starts every app with the network cut off, straight after `install`.
+
 CI runs `tests/test_live.py` on Linux and macOS, each on Intel and ARM.
 
 **Not tested:** Go and corporate networks.
@@ -246,11 +252,11 @@ CI runs `tests/test_live.py` on Linux and macOS, each on Intel and ARM.
 | --- | --- | --- |
 | **0. Groundwork** | Process groups, launch descriptions, warnings for skipped projects | Built |
 | **1. New format and mise** | The new manifest for Python and Node, `tools`, and preparing on `run` | A machine with only git and stello runs a Python app, two Node versions, and an app that needs pandoc, on macOS and Linux. Hostile config has no effect. The control panels work in the new format. |
-| **2. Preparing early** | Prepare on `install` and `update`, locks, and progress in the control panels | A user's first `run` starts without downloading anything, and one failing app doesn't affect the others |
+| **2. Preparing early** | Prepare on `install` and `update`, locks, and progress in the control panels | Built |
 | **3. Authors and upkeep** | `check` and `clean` | `check` catches an uncommitted file and a missing lockfile, and `clean` keeps only what installed apps use |
 | **4. Go** | Add the Go module | A Go app runs on a machine without Go, with little change outside its own module |
 
-Before phase 2, try a work laptop behind a corporate proxy. If mise can't be made to work there, revisit
+Before phase 3, try a work laptop behind a corporate proxy. If mise can't be made to work there, revisit
 this design.
 
 ## Alternatives considered

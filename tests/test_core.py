@@ -6,7 +6,13 @@ import time
 import pytest
 
 from stello import core, paths
-from stello.errors import ApplicationNotFoundError, ArgumentError, UnknownFieldError
+from stello.errors import (
+    ApplicationNotFoundError,
+    AppRunningError,
+    ArgumentError,
+    PrepareError,
+    UnknownFieldError,
+)
 from stello.launch import Launch
 
 MANIFEST = """
@@ -90,7 +96,7 @@ def test_find_app_unknown_raises(make_origin):
 def test_run_app_tells_the_app_its_own_name(make_origin, monkeypatch):
     core.add_project("model", str(make_origin(manifest=MANIFEST)))
     monkeypatch.setattr(
-        core.prepare, "prepare", lambda *_: Launch(["fake"], env={"PATH": "/tools"})
+        core.prepare, "start", lambda *_: Launch(["fake"], env={"PATH": "/tools"})
     )
     started = []
     monkeypatch.setattr(Launch, "replace_process", lambda self: started.append(self) or 0)
@@ -319,3 +325,37 @@ def test_describe_app_unknown_raises(make_origin):
     core.add_project("model", str(make_origin(manifest=DESCRIBED_MANIFEST)))
     with pytest.raises(ApplicationNotFoundError):
         core.describe_app("model", "ghost")
+
+
+TWO_APPS = """
+applications:
+  - {name: one, dir: ., runtime: python@3.12, run: python a.py}
+  - {name: two, dir: ., runtime: python@3.12, run: python b.py}
+  - {name: three, dir: ., runtime: python@3.12, run: python c.py}
+"""
+
+
+def test_prepare_project_carries_on_past_a_failure(make_origin, monkeypatch):
+    core.add_project("model", str(make_origin(manifest=TWO_APPS)))
+    error = PrepareError("no")
+
+    def fake(path, app, report):
+        if app.name == "one":
+            raise error
+        if app.name == "two":
+            raise AppRunningError("busy")
+
+    monkeypatch.setattr(core.prepare, "prepare", fake)
+    reports = []
+    result = core.prepare_project("model", reports.append)
+    assert result.failed == [("one", error)]
+    assert result.postponed == ["two"]
+    assert reports[-1] == "Preparing model/three..."
+
+
+def test_install_and_update_children(monkeypatch):
+    commands = []
+    monkeypatch.setattr(core, "_launch_stello", lambda label, args: commands.append(args))
+    core.launch_install("p", "url", "v1")
+    core.launch_update("p")
+    assert commands == [["install", "--ref=v1", "--", "p", "url"], ["update", "--", "p"]]

@@ -119,9 +119,17 @@ branches and tags should be supported, for things like `beta`, semantic versioni
 Stello should support the following commands. There is no active project, so every command that acts on a
 project names it (or, for `update`, uses `--all`).
 
-#### `stello install <project_name> <remote_git_url> [--ref <ref>]`
+#### `stello install <project_name> <remote_git_url> [--ref <ref>] [--no-prepare]`
 
-Should clone the `git` repo to the local stello directory under the given project name.
+Should clone the `git` repo to the local stello directory under the given project name, then prepare every
+application in it: install its tools and packages, and build it. Then a user's first `stello run` doesn't have
+to wait. `--no-prepare` skips this, leaving it to the first run.
+
+If an application can't be prepared, the project stays installed and the others are still prepared. Stello names
+each one that failed and exits with an error. Running it tries again.
+
+Preparing runs code from the project, such as npm install scripts and `build` commands. Installing a project
+therefore means trusting its authors, just as running its applications does.
 
 For example, `stello install model git@github.com:my-org/my-model.git` should clone the given `git` project into
 `~/.stello/projects/model`, checking out the remote's default branch (or the branch, tag, or commit given by
@@ -148,6 +156,10 @@ read-only mirrors, so update should `git fetch` and then `git reset --hard origi
 `stello update <project_name>` updates that one project; `stello update --all` updates every initialized
 project. `stello update` with neither a project name nor `--all` is an error (there is no active project to
 default to). Combining `--all` with a project name is also an error.
+
+After updating, it should prepare the project's applications as `stello install` does, including `--no-prepare`.
+Updating while an application is running gives a warning, and the control panels ask first. Stello never replaces
+the packages or build under a running application: it's set up when it next starts instead.
 
 #### `stello apps`
 

@@ -3,6 +3,8 @@ import subprocess
 
 import pytest
 
+from stello import mise
+
 
 def _git(cwd, *args):
     subprocess.run(
@@ -19,6 +21,16 @@ def isolated_git_config(monkeypatch):
     """Ignore the developer's own git config, which may, for example, sign every commit."""
     monkeypatch.setenv("GIT_CONFIG_GLOBAL", os.devnull)
     monkeypatch.setenv("GIT_CONFIG_SYSTEM", os.devnull)
+
+
+@pytest.fixture(autouse=True)
+def no_downloads(monkeypatch):
+    """Keep tests off the network. The live tests run stello in another process."""
+
+    def refuse(url, dest):
+        raise AssertionError(f"a test tried to download {url}")
+
+    monkeypatch.setattr(mise, "_download", refuse)
 
 
 @pytest.fixture

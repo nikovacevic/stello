@@ -29,13 +29,14 @@ class Context:
 class PackageInstall:
     """A command that installs an app's packages.
 
-    It is run again when any of ``inputs`` changes, or when ``output`` is missing.
+    It is run again when any of ``inputs`` changes, or for every new commit if ``inputs`` is
+    ``None``. It is also run again when ``output``, if given, is missing.
     """
 
     argv: list[str]
     cwd: Path
-    inputs: list[Path]
-    output: Path
+    inputs: list[Path] | None
+    output: Path | None
 
 
 class Runtime(Protocol):
@@ -46,8 +47,17 @@ class Runtime(Protocol):
         """Changes to the environment for everything run on the app's behalf."""
         ...
 
+    def package_dir(self, app: Application, directory: Path, repo_root: Path) -> Path:
+        """Where the app's packages are installed, which other apps may share. If they aren't
+        installed in the project, this is the app's own ``directory``."""
+        ...
+
     def install(self, ctx: Context) -> PackageInstall | None:
-        """How to install packages, or ``None`` if there are none or ``command`` does it."""
+        """How to install packages into the project, or ``None`` if none go there."""
+        ...
+
+    def warm_up(self, ctx: Context) -> list[str] | None:
+        """A command that fills a cache so the app starts quickly, if there's one to fill."""
         ...
 
     def command(self, ctx: Context, argv: list[str]) -> list[str]:

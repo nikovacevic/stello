@@ -24,6 +24,12 @@ def _version_callback(value: bool) -> None:
         raise typer.Exit()
 
 
+NoPrepare = Annotated[
+    bool,
+    typer.Option("--no-prepare", help="Don't set up the project's applications; do it when they first run."),
+]
+
+
 @app.callback()
 def main(
     version: Annotated[
@@ -42,10 +48,13 @@ def install(
         Optional[str],
         typer.Option("--ref", help="Start on this branch, tag, or commit instead of the default branch."),
     ] = None,
+    no_prepare: NoPrepare = False,
 ) -> None:
-    """Clone a remote git repo and install it as a new project."""
+    """Clone a remote git repo and install it as a new project, ready to run."""
     info = core.add_project(project_name, remote_git_url, ref=ref)
     typer.echo(f"Installed project {project_name!r} ({info.ref}).")
+    if not no_prepare:
+        _prepare([project_name])
 
 
 @app.command()
@@ -72,8 +81,9 @@ def update(
         typer.Option("--ref", help="Switch the project to this branch, tag, or commit."),
     ] = None,
     all_: Annotated[bool, typer.Option("--all", help="Update every initialized project.")] = False,
+    no_prepare: NoPrepare = False,
 ) -> None:
-    """Fetch a project (or all projects) and update its checkout.
+    """Fetch a project (or all projects), update its checkout, and set up its applications.
 
     Without `--ref` a project stays on its current ref: a tracked branch advances to the
     remote tip; a pinned tag or commit stays put. With `--ref` the project switches to the
@@ -86,6 +96,9 @@ def update(
     if not all_ and not project_name:
         raise ArgumentError("Specify a project to update, or pass --all.")
 
+    for name in [project_name] if project_name else [info.name for info in core.list_projects()]:
+        _warn_running(name)
+
     if all_:
         names = core.update_all()
         if not names:
@@ -93,11 +106,50 @@ def update(
             return
         for name in names:
             typer.echo(f"Updated {name!r}.")
+        if not no_prepare:
+            _prepare(names)
         return
 
     assert project_name is not None
     core.update_project(project_name, ref=ref)
     typer.echo(f"Updated {project_name!r} ({core.current_ref(project_name)}).")
+    if not no_prepare:
+        _prepare([project_name])
+
+
+def _warn(message: str) -> None:
+    typer.secho(f"Warning: {message}", fg=typer.colors.YELLOW, err=True)
+
+
+def _warn_running(project: str) -> None:
+    try:
+        running = core.running_apps(project)
+    except StelloError:
+        return  # the update itself will explain what's wrong
+    if running:
+        _warn(
+            f"updating {project!r} changes files that running applications are using. "
+            f"Restart afterwards: {', '.join(running)}."
+        )
+
+
+def _prepare(names: list[str]) -> None:
+    """Set up every application in each project, exiting with an error if any failed."""
+    failed = False
+    for name in names:
+        try:
+            result = core.prepare_project(name, _report)
+        except StelloError as exc:
+            _warn(f"the applications in {name!r} can't be used: {exc}")
+            failed = True
+            continue
+        for app_name in result.postponed:
+            _warn(f"{name}/{app_name} is running, so it will be set up when it next starts.")
+        for app_name, error in result.failed:
+            _warn(f"{name}/{app_name} isn't ready: {error}")
+            failed = True
+    if failed:
+        raise typer.Exit(1)
 
 
 def _report(message: str) -> None:
@@ -143,12 +195,7 @@ def _warn_skipped(project: str, error: ManifestError) -> None:
         reason = f"its stello.yaml uses {fields}, which this version of stello doesn't know. Try upgrading stello"
     else:
         reason = "its stello.yaml is missing or invalid"
-    typer.secho(
-        f"Warning: skipped project {project!r}: {reason}. "
-        f"Run `stello describe {project}` for details.",
-        fg=typer.colors.YELLOW,
-        err=True,
-    )
+    _warn(f"skipped project {project!r}: {reason}. Run `stello describe {project}` for details.")
 
 
 def _description(text: str | None) -> str:
@@ -174,7 +221,7 @@ def _echo_project(name: str, ref: str, manifest: Manifest) -> None:
         typer.echo(f"  {application.name} — {_description(application.description)}")
 
 
-def _echo_app(project: str, ref: str, application: Application) -> None:
+def _echo_app(project: str, ref: str, application: Application, prepared: bool) -> None:
     typer.echo(f"{application.name} — in {project} [{ref}]")
     typer.echo(_description(application.description))
     typer.echo("")
@@ -185,6 +232,7 @@ def _echo_app(project: str, ref: str, application: Application) -> None:
         "tools": ", ".join(application.tools),
         "build": application.build,
         "run": application.run,
+        "prepared": "yes" if prepared else "no",
     }
     for label, value in fields.items():
         if value:
@@ -209,7 +257,7 @@ def describe(
     if "/" in target:
         project, app_name = run_ops.parse_app_ref(target)
         ref, application = core.describe_app(project, app_name)
-        _echo_app(project, ref, application)
+        _echo_app(project, ref, application, core.is_prepared(project, application))
     else:
         ref, manifest = core.describe_project(target)
         _echo_project(target, ref, manifest)

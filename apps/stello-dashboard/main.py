@@ -20,8 +20,8 @@ theme, bordered cards, and restrained spacing — deliberately *not* a terminal.
   switches to Logs automatically; Stop leaves the tab as-is.
 
 Navigate panes with Tab / Shift+Tab; move within a list with the arrow keys. The slow git
-operations (install, update, list refs) run off the event loop via ``run.io_bound`` so the
-UI stays responsive.
+operations never block the UI: listing refs runs in a thread, while install and update run as
+``stello`` child processes whose progress is shown in a dialog.
 
 Set STELLO_CP_NO_SHOW=1 to not auto-open a browser (used by tests).
 """
@@ -29,7 +29,9 @@ Set STELLO_CP_NO_SHOW=1 to not auto-open a browser (used by tests).
 from __future__ import annotations
 
 import argparse
+import asyncio
 import os
+from collections.abc import Callable
 from functools import partial
 
 from nicegui import app, run as ng_run, ui
@@ -234,45 +236,82 @@ async def _do_install(dialog, name_in, url_in, ref_in) -> None:
         ui.notify("Name and git remote URL are required.", type="warning")
         return
     dialog.close()
-    ui.notify(f"Installing {name}…")
-    try:
-        await ng_run.io_bound(core.add_project, name, url, ref)
-    except Exception as exc:  # noqa: BLE001
-        ui.notify(f"Install failed: {exc}", type="negative")
-        return
-    ui.notify(f"Installed {name}", type="positive")
+    await _follow(f"Installing {name}", partial(core.launch_install, name, url, ref))
+    # Even after a failure, since the project may be there with only some apps set up.
     infos = core.list_projects()
-    idx = next((i for i, inf in enumerate(infos) if inf.name == name), 0)
-    if infos:
-        _select_project(infos[idx].name, idx)
+    idx = next((i for i, info in enumerate(infos) if info.name == name), None)
+    if idx is not None:
+        _select_project(name, idx)
 
 
 async def _update_current() -> None:
-    name = state["project"]
-    if not name:
-        return
-    ui.notify(f"Updating {name}…")
-    try:
-        await ng_run.io_bound(core.update_project, name, None)
-    except Exception as exc:  # noqa: BLE001
-        ui.notify(f"Update failed: {exc}", type="negative")
-        return
-    _reload_current_project()
-    ui.notify(f"Updated {name} ({state.get('project_ref')})", type="positive")
+    await _update(None)
 
 
 async def _update_to(ref: str, *_) -> None:
+    await _update(ref)
+
+
+async def _update(ref: str | None) -> None:
     name = state["project"]
     if not name:
         return
-    ui.notify(f"Switching {name} to {ref}…")
-    try:
-        await ng_run.io_bound(core.update_project, name, ref)
-    except Exception as exc:  # noqa: BLE001
-        ui.notify(f"Update failed: {exc}", type="negative")
+    running = core.running_apps(name)
+    if running and not await _confirm_update(name, running):
         return
-    _reload_current_project()
-    ui.notify(f"Updated {name} ({state.get('project_ref')})", type="positive")
+    title = f"Switching {name} to {ref}" if ref else f"Updating {name}"
+    await _follow(title, partial(core.launch_update, name, ref))
+    if state["project"] == name:
+        _reload_current_project()
+
+
+async def _confirm_update(name: str, running: list[str]) -> bool:
+    # Outside the pane that opened it, which may be redrawn while the dialog is up.
+    with ui.context.client.content, ui.dialog() as dialog, ui.element("div").classes("dialog-card"):
+        ui.label(f"Update {name}?").classes("dialog-title")
+        ui.label(
+            "This changes files that running apps are using, so you'll need to restart them. "
+            f"Running: {', '.join(running)}."
+        )
+        with ui.element("div").classes("dialog-actions"):
+            _btn("Cancel", partial(dialog.submit, False), kind="default")
+            _btn("Update anyway", partial(dialog.submit, True), kind="primary")
+    return bool(await dialog)
+
+
+async def _follow(title: str, launch: Callable[[], core.LaunchedProcess]) -> None:
+    """Run an install or update, showing its progress until it finishes.
+
+    The dialog closes itself on success and stays open to explain a failure. Hiding it early
+    doesn't stop the work.
+    """
+    with ui.context.client.content, ui.dialog() as dialog, ui.element("div").classes("dialog-card progress-card"):
+        heading = ui.label(f"{title}…").classes("dialog-title")
+        log = ui.log(max_lines=1000).classes("log")
+        with ui.element("div").classes("dialog-actions"):
+            close = _btn("Hide", dialog.close, kind="default")
+    dialog.open()
+    proc = launch()
+    seen = 0
+    while True:
+        running = proc.is_running()
+        if not running:
+            await ng_run.io_bound(proc.wait)  # for the last of the output
+        lines = proc.lines()
+        for line in lines[seen:]:
+            log.push(line)
+        seen = len(lines)
+        if not running:
+            break
+        await asyncio.sleep(0.3)
+    if proc.returncode == 0:
+        dialog.close()
+        with ui.context.client.content:
+            ui.notify(f"{title}: done", type="positive")
+    else:
+        heading.set_text(f"{title}: finished with problems")
+        close.set_text("Close")
+        dialog.open()
 
 
 async def _populate_ref_menu() -> None:
@@ -645,6 +684,8 @@ body { background:var(--canvas); color:var(--fg); }
 .dialog-card { background:var(--card); color:var(--fg); border:1px solid var(--border);
                border-radius:8px; padding:16px; min-width:380px; display:flex; flex-direction:column; gap:10px; }
 .dialog-title { font-weight:600; font-size:1rem; margin-bottom:4px; }
+.progress-card { width:640px; max-width:90vw; }
+.progress-card .log { flex:0 0 260px; }
 .dialog-input { width:100%; }
 .dialog-actions { display:flex; justify-content:flex-end; gap:8px; margin-top:6px; }
 """
