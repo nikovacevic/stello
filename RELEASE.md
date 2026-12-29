@@ -120,10 +120,6 @@ curl -LsSf https://raw.githubusercontent.com/nikovacevic/stello/main/install.sh 
 ~/.stello/bin/stello --version   # should match the tag, e.g. 0.2.0
 ```
 
-`install.sh` is served from `main`, so a change to the names or layout of the release files breaks
-installing until a release has them. Tag one right after merging such a change. Releases up to 0.2.0
-were single files, which the script can no longer install.
-
 Pin a specific version if `latest` hasn't propagated yet, and use a throwaway install root
 to avoid disturbing your own:
 
