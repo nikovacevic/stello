@@ -78,7 +78,8 @@ each, **applications** (runnable apps declared in `stello.yaml`).
   in `stello.runtimes`; adding a language means adding a module there. `install` and
   `update` call the same code for every app, so a first run is quick. Stamps recording finished
   work live in the clone's `.git/stello/`, as do the locks (`stello.locks`): one held during setup,
-  and one each running app holds until it exits, so setup never replaces files under it. Each running app gets `STELLO_APP=<project>/<app>`.
+  and one each running app holds until it exits, so setup never replaces files under it.
+  A third, on `tools/`, is shared by setup and held alone by `stello clean`. Each running app gets `STELLO_APP=<project>/<app>`.
 
 ## Commands
 
@@ -98,6 +99,8 @@ names it, and applications are addressed as `<project>/<app>`.
 | `stello update <project_name>` | Fetch, then advance the current ref (a tracked branch to its remote tip; a detached pin stays put). |
 | `stello update <project_name> --ref <ref>` | Fetch, then switch the checkout to `<ref>` (a branch, tag, or commit), discarding local drift. |
 | `stello update --all` | Fetch and advance the current ref of every initialized project (no `--ref`). |
+| `stello check [<path>]` | For authors: set up every app from a clean copy of the last commit, and report problems (exit 1) and warnings. Doesn't start apps. |
+| `stello clean` | Remove tools, caches, and old mise versions that no installed app needs. Refuses while any app is running. |
 
 Every form of `update` then prepares the project's apps, like `install`, and takes `--no-prepare`. If any
 app can't be prepared, the rest still are, and the command exits non-zero.
@@ -137,6 +140,8 @@ update that file too.
 - Only `stello.mise` may call mise. By default mise runs code from config in the project, the
   user's home, and `MISE_*` variables; that module closes each route. Never run apps through it.
 - `uv` and `mise` never appear in `stello.yaml`. Authors describe the app; stello picks the tools.
+- `requirements.txt` and inline-metadata apps run straight from uv's cache, so deleting that cache breaks
+  them offline. `stello.clean` refills it before discarding the old one. Other caches can just go.
 - Setup progress goes to stderr, so an app's own stdout stays clean to pipe.
 - Never assume the home dir or a project exists — create `~/.stello` (and its
   `projects/` subdir) as needed. Fail gracefully when no project is initialized or when a

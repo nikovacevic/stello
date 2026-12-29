@@ -21,6 +21,24 @@ Planned work, not yet started. Move items into the code (and delete them here) a
     artifacts (wheel, sdist, and binaries) for supply-chain integrity; optionally sign
     `SHA256SUMS` with cosign or minisign.
 
+- **Test on a company network** — run stello from behind a corporate proxy or VPN. Everything depends
+  on mise being able to download tools, so a failure could change the design. Checked so far: curl, uv,
+  and npm use the proxy settings, against a local proxy that refuses everything. Not checked: mise's own
+  downloads through a proxy, and company certificates. On such a machine, install this project, whose
+  apps between them download everything stello can need:
+  ```bash
+  mkdir proxy-test && cd proxy-test && git init -q
+  echo "cowsay" > requirements.txt
+  cat > stello.yaml <<'EOF'
+  applications:
+    - {name: python, dir: ., runtime: python@3.13, dependencies: ./requirements.txt, run: cowsay -t works}
+    - {name: node, dir: ., runtime: node@24, build: npm view ms version, run: node -v}
+    - {name: tool, dir: ., runtime: python@3.13, tools: [pandoc@3], run: pandoc --version}
+  EOF
+  git add . && git -c user.name=test -c user.email=test@example.com commit -qm test
+  cd .. && stello install proxy-test ./proxy-test
+  ```
+
 - **EXAMPLES.md — end-to-end use-case walkthroughs** — add a top-level `EXAMPLES.md` that
   steps through common workflows narratively, tying together `init`, ref-based development,
   tag versioning, `run`, and `update`. Anchor example: a financial-services team of three that

@@ -58,6 +58,8 @@ stello
 │ apps      List every application across all projects, as `<project>/<app>`.                          │
 │ projects  List initialized projects and the ref each is on.                                          │
 │ refs      List the branches and tags available for a project, marking the current one.               │
+│ check     Check a project you're writing, as last committed, before publishing it.                   │
+│ clean     Free disk space by removing downloads that no installed application needs.                 │
 ╰──────────────────────────────────────────────────────────────────────────────────────────────────────╯
 ```
 
@@ -110,6 +112,15 @@ committed `package-lock.json`. To use a `requirements.txt`, or a script with inl
 
 Descriptions are optional at every level and are surfaced by `stello describe`.
 
+Before you publish a project, commit your work and check it:
+
+```bash
+stello check
+```
+
+This sets up every app from a clean copy, the way your users will get it. It catches problems such as
+files you forgot to commit, missing lockfiles, and builds that fail.
+
 From there, you can list apps and run one:
 
 ```bash
@@ -123,6 +134,12 @@ To pick up updates, as authors push to the underlying project repo, simply run u
 
 ```bash
 stello update <project>
+```
+
+Tools and downloads add up over time. To remove the ones your installed apps don't need:
+
+```bash
+stello clean
 ```
 
 We recommend starting by installing the `stello` repo itself, which contains two control planes.

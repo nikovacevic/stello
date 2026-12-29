@@ -6,6 +6,7 @@ Plain ``uv run`` is used (no ``--frozen``): apps run whether or not they ship a 
 
 from __future__ import annotations
 
+import re
 from pathlib import Path
 
 from stello.errors import DependencyError
@@ -29,6 +30,39 @@ class Python:
 
     def package_dir(self, app: Application, directory: Path, repo_root: Path) -> Path:
         return _project_dir(app, directory, repo_root) or directory
+
+    def advice(self, app: Application, directory: Path, repo_root: Path) -> list[str]:
+        advice = []
+        project = _project_dir(app, directory, repo_root)
+        declared = (directory / app.dependencies).resolve() if app.dependencies else None
+
+        if declared is None and project is None and (directory / "requirements.txt").is_file():
+            advice.append(
+                "requirements.txt isn't used. To install its packages, add "
+                "`dependencies: ./requirements.txt`."
+            )
+        for word in app.run_argv:
+            script = (directory / word).resolve()
+            if script.suffix == ".py" and script != declared and _has_inline_metadata(script):
+                advice.append(
+                    f"the packages listed at the top of {word} aren't used. To install them, add "
+                    f"`dependencies: {word}`."
+                )
+
+        if project is not None:
+            if not _is_locked(project, repo_root):
+                advice.append(
+                    "no uv.lock is committed, so users may get different package versions from "
+                    "you. Run `uv lock` and commit the file."
+                )
+        elif declared is not None and declared.suffix in {".txt", ".in"} and declared.is_file():
+            unpinned = _unpinned(declared.read_text())
+            if unpinned:
+                advice.append(
+                    f"{app.dependencies} doesn't give exact versions for {', '.join(unpinned)}, so "
+                    "users may get different ones from you. Use `name==version`."
+                )
+        return advice
 
     def install(self, ctx: Context) -> PackageInstall | None:
         project = _project_dir(ctx.app, ctx.directory, ctx.repo_root)
@@ -82,3 +116,35 @@ def _project_dir(app: Application, directory: Path, repo_root: Path) -> Path | N
         if directory == repo_root or directory == directory.parent:
             return None
         directory = directory.parent
+
+
+def _has_inline_metadata(script: Path) -> bool:
+    """True if ``script`` lists its packages in a PEP 723 comment."""
+    if not script.is_file():
+        return False
+    text = script.read_text(errors="replace")
+    return re.search(r"^# /// script\s*$", text, re.MULTILINE) is not None
+
+
+def _is_locked(project: Path, repo_root: Path) -> bool:
+    """True if there's a uv.lock for ``project``. A uv workspace keeps one at its root."""
+    parents = [project, *project.parents]
+    return any(
+        (directory / "uv.lock").is_file()
+        for directory in parents
+        if directory.is_relative_to(repo_root)
+    )
+
+
+def _unpinned(requirements: str) -> list[str]:
+    """Names of the packages listed without an exact version or URL."""
+    names = []
+    for line in requirements.splitlines():
+        # Drop comments, and conditions such as `; python_version == "3.12"`.
+        requirement = re.split(r"(?:^|\s)#|;", line)[0].strip()
+        if not requirement or requirement.startswith("-") or re.search(r"==|@|://", requirement):
+            continue
+        name = re.match(r"[\w.-]+", requirement)
+        if name:
+            names.append(name.group())
+    return names

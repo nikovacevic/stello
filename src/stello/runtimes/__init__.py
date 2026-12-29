@@ -52,6 +52,10 @@ class Runtime(Protocol):
         installed in the project, this is the app's own ``directory``."""
         ...
 
+    def advice(self, app: Application, directory: Path, repo_root: Path) -> list[str]:
+        """Things the app's author may have overlooked, for ``stello check``."""
+        ...
+
     def install(self, ctx: Context) -> PackageInstall | None:
         """How to install packages into the project, or ``None`` if none go there."""
         ...

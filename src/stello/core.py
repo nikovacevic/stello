@@ -26,7 +26,7 @@ from collections.abc import Callable
 from dataclasses import dataclass, replace
 from pathlib import Path
 
-from stello import git, prepare, projects, run
+from stello import check, clean, git, prepare, projects, run
 from stello.errors import ApplicationNotFoundError, AppRunningError, ManifestError, StelloError
 from stello.launch import Launch
 from stello.manifest import find_application, load_manifest
@@ -171,6 +171,16 @@ def prepare_project(project: str, report: Callable[[str], None]) -> PrepareResul
         except StelloError as exc:
             result.failed.append((app.name, exc))
     return result
+
+
+def check_project(path: Path, report: Callable[[str], None]) -> check.CheckResult:
+    """Check an author's project, as committed, before they publish it."""
+    return check.check(path, report)
+
+
+def clean_up(report: Callable[[str], None]) -> clean.CleanResult:
+    """Remove downloaded tools and files that no installed application needs."""
+    return clean.clean(report)
 
 
 def is_prepared(project: str, app: Application) -> bool:

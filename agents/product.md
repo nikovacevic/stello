@@ -196,6 +196,26 @@ For example, given a `model` application in the `demo` project, `stello run demo
 Python applications run whether or not they commit a `uv.lock`. Any lockfile or virtualenv churn a run leaves in
 the checkout is disposable, since `stello update` discards local changes to tracked files.
 
+#### `stello check [<path>]`
+
+For authors, to run before publishing. Should make a temporary copy of the project as last committed, since that is
+all other people get, then check its `stello.yaml` and prepare every application in the copy. `<path>` defaults to
+the current directory.
+
+- **Problems** would stop an application working for others, and make the command exit with an error: an invalid
+  manifest, a missing lockfile, a failing install or build, or a `run` file that isn't committed or doesn't exist.
+- **Warnings** don't: uncommitted changes, a `requirements.txt` or inline metadata that isn't declared, and Python
+  packages without exact versions.
+
+It doesn't start applications, because stello can't tell when a server or an interactive app has succeeded. It also
+can't catch an application that uses a program on the author's machine without listing it in `tools`.
+
+#### `stello clean`
+
+Should free disk space by removing tools and downloads that no installed application needs, and say how much it
+freed. Applications that were ready to run stay ready, even offline. If an application is running, clean refuses
+and says which to stop. `stello remove` doesn't remove tools, since other projects may use them; `clean` does.
+
 ## Control panels
 
 Stello ships two control-panel UIs — a Textual TUI (`terminal`) and a NiceGUI web dashboard (`dashboard`) —
